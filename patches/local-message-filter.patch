@@ -1,0 +1,311 @@
+diff --git a/Telegram/Resources/langs/lang.strings b/Telegram/Resources/langs/lang.strings
+index c779f5c..b862e4a 100644
+--- a/Telegram/Resources/langs/lang.strings
++++ b/Telegram/Resources/langs/lang.strings
+@@ -5,6 +5,10 @@ the official desktop application for the Telegram messaging service.
+ For license and copyright information please follow this link:
+ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
++"lng_local_filter_hide_sender" = "Hide this person's messages in this group";
++"lng_local_filter_restore" = "Restore hidden messages in this group";
++"lng_local_filter_hidden" = "Hidden message";
++
+ "lng_language_name" = "English";
+ "lng_switch_to_this" = "Continue in English";
+ 
+diff --git a/Telegram/SourceFiles/data/data_session.cpp b/Telegram/SourceFiles/data/data_session.cpp
+index 99b83fa..95ca837 100644
+--- a/Telegram/SourceFiles/data/data_session.cpp
++++ b/Telegram/SourceFiles/data/data_session.cpp
+@@ -2309,6 +2309,26 @@ rpl::producer<not_null<HistoryItem*>> Session::itemShowHighlightRequest() const
+ 	return _itemShowHighlightRequest.events();
+ }
+ 
++void Session::refreshLocalMessageFilter(not_null<History*> history) {
++	auto items = std::vector<not_null<HistoryItem*>>();
++	if (const auto messages = messagesList(history->peer->id)) {
++		items.reserve(messages->size());
++		for (const auto &[id, item] : *messages) {
++			items.push_back(item);
++		}
++	}
++	for (const auto item : items) {
++		notifyItemDataChange(item);
++		requestItemViewRefresh(item);
++		requestItemResize(item);
++		requestItemRepaint(item);
++		_session->changes().messageUpdated(
++			item,
++			Data::MessageUpdate::Flag::DialogRowRefresh);
++	}
++	history->updateChatListEntry();
++}
++
+ void Session::requestItemViewRefresh(not_null<const HistoryItem*> item) {
+ 	if (const auto view = item->mainView()) {
+ 		notifyHistoryChangeDelayed(item->history());
+diff --git a/Telegram/SourceFiles/data/data_session.h b/Telegram/SourceFiles/data/data_session.h
+index 7e542ad..7ac050f 100644
+--- a/Telegram/SourceFiles/data/data_session.h
++++ b/Telegram/SourceFiles/data/data_session.h
+@@ -425,6 +425,7 @@ public:
+ 	[[nodiscard]] rpl::producer<ViewHeightAdjusted> viewHeightAdjusted() const;
+ 	void requestItemShowHighlight(not_null<HistoryItem*> item);
+ 	[[nodiscard]] rpl::producer<not_null<HistoryItem*>> itemShowHighlightRequest() const;
++	void refreshLocalMessageFilter(not_null<History*> history);
+ 	void requestItemViewRefresh(not_null<const HistoryItem*> item);
+ 	[[nodiscard]] rpl::producer<not_null<const HistoryItem*>> itemViewRefreshRequest() const;
+ 	void requestItemTextRefresh(not_null<HistoryItem*> item);
+diff --git a/Telegram/SourceFiles/history/history_inner_widget.cpp b/Telegram/SourceFiles/history/history_inner_widget.cpp
+index b72bdd1..a75136a 100644
+--- a/Telegram/SourceFiles/history/history_inner_widget.cpp
++++ b/Telegram/SourceFiles/history/history_inner_widget.cpp
+@@ -3048,6 +3048,13 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
+ 			|| isUponSelected == -2) {
+ 			return;
+ 		}
++		if (CanLocallyHideSender(item)) {
++			const auto history = item->history();
++			const auto sender = item->from()->id;
++			_menu->addAction(tr::lng_local_filter_hide_sender(tr::now), [=] {
++				HideSenderLocally(history, sender);
++			}, &st::menuIconBlock);
++		}
+ 		const auto itemId = item->fullId();
+ 		const auto repliesCount = item->repliesCount();
+ 		const auto withReplies = (repliesCount > 0);
+diff --git a/Telegram/SourceFiles/history/history_item.cpp b/Telegram/SourceFiles/history/history_item.cpp
+index e595c9b..bcffc7e 100644
+--- a/Telegram/SourceFiles/history/history_item.cpp
++++ b/Telegram/SourceFiles/history/history_item.cpp
+@@ -2352,6 +2352,9 @@ bool HistoryItem::canLookupMessageAuthor() const {
+ }
+ 
+ bool HistoryItem::skipNotification() const {
++	if (IsLocallyHiddenMessage(this)) {
++		return true;
++	}
+ 	if (isSilent() && (_flags & MessageFlag::IsContactSignUp)) {
+ 		return true;
+ 	} else if (const auto forwarded = Get<HistoryMessageForwarded>()) {
+@@ -3622,7 +3625,8 @@ bool HistoryItem::canDeleteForEveryone(TimeId now) const {
+ bool HistoryItem::canBeSelected() const {
+ 	return (isRegular() || isEphemeral())
+ 		&& !isService()
+-		&& !IsAnchoredEphemeral(this);
++		&& !IsAnchoredEphemeral(this)
++		&& !IsLocallyHiddenMessage(this);
+ }
+ 
+ bool HistoryItem::suggestReport() const {
+@@ -5017,6 +5021,9 @@ const HiddenSenderInfo *HistoryItem::savedFromHiddenSenderInfo() const {
+ 
+ TextWithEntities HistoryItem::notificationText(
+ 		NotificationTextOptions options) const {
++	if (IsLocallyHiddenMessage(this)) {
++		return tr::marked(tr::lng_local_filter_hidden(tr::now));
++	}
+ 	auto result = [&] {
+ 		if (_media && !isService()) {
+ 			return _media->notificationText();
+@@ -5049,6 +5056,9 @@ TextWithEntities HistoryItem::notificationText(
+ }
+ 
+ ItemPreview HistoryItem::toPreview(ToPreviewOptions options) const {
++	if (IsLocallyHiddenMessage(this)) {
++		return { .text = tr::marked(tr::lng_local_filter_hidden(tr::now)) };
++	}
+ 	if (isService()) {
+ 		const_cast<HistoryItem*>(this)->resolveDependent();
+ 
+diff --git a/Telegram/SourceFiles/history/history_item_helpers.cpp b/Telegram/SourceFiles/history/history_item_helpers.cpp
+index 8b2ec03..75a07dd 100644
+--- a/Telegram/SourceFiles/history/history_item_helpers.cpp
++++ b/Telegram/SourceFiles/history/history_item_helpers.cpp
+@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "base/unixtime.h"
+ #include "boxes/premium_preview_box.h"
+ #include "calls/calls_instance.h"
++#include "core/core_settings.h"
+ #include "core/application.h"
+ #include "core/click_handler_types.h" // ClickHandlerContext.
+ #include "data/components/ephemeral_messages.h"
+@@ -58,6 +59,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "ui/widgets/checkbox.h"
+ #include "ui/item_text_options.h"
+ #include "wallet/wallet_fiat.h"
++#include "window/notifications_manager.h"
+ #include "window/window_controller.h"
+ #include "window/window_session_controller.h"
+ 
+@@ -76,8 +78,60 @@ bool PeerCallKnown(not_null<PeerData*> peer) {
+ 	return true;
+ }
+ 
++[[nodiscard]] std::string LocalHiddenSendersKey(not_null<History*> history) {
++	return "local-hidden-senders/"
++		+ std::to_string(history->session().uniqueId())
++		+ "/" + std::to_string(SerializePeerId(history->peer->id));
++}
++
+ } // namespace
+ 
++bool CanLocallyHideSender(not_null<const HistoryItem*> item) {
++	const auto peer = item->history()->peer;
++	return item->isRegular()
++		&& !item->isService()
++		&& (peer->isChat() || peer->isMegagroup())
++		&& item->from()->isUser()
++		&& !item->from()->isSelf();
++}
++
++bool IsLocallyHiddenMessage(not_null<const HistoryItem*> item) {
++	if (!CanLocallyHideSender(item)) {
++		return false;
++	}
++	const auto hidden = Core::App().settings().readPref<QByteArray>(
++		LocalHiddenSendersKey(item->history()));
++	return hidden.split(',').contains(
++		QByteArray::number(SerializePeerId(item->from()->id)));
++}
++
++bool HasLocallyHiddenSenders(not_null<History*> history) {
++	return !Core::App().settings().readPref<QByteArray>(
++		LocalHiddenSendersKey(history)).isEmpty();
++}
++
++void HideSenderLocally(not_null<History*> history, PeerId sender) {
++	const auto key = LocalHiddenSendersKey(history);
++	auto &settings = Core::App().settings();
++	auto hidden = settings.readPref<QByteArray>(key);
++	const auto id = QByteArray::number(SerializePeerId(sender));
++	if (hidden.split(',').contains(id)) {
++		return;
++	}
++	if (!hidden.isEmpty()) {
++		hidden += ',';
++	}
++	hidden += id;
++	settings.writePref<QByteArray>(key, hidden);
++	Core::App().notifications().clearFromHistory(history);
++	history->owner().refreshLocalMessageFilter(history);
++}
++
++void RestoreLocallyHiddenSenders(not_null<History*> history) {
++	Core::App().settings().clearPref(LocalHiddenSendersKey(history));
++	history->owner().refreshLocalMessageFilter(history);
++}
++
+ int ComputeSendingMessagesCount(
+ 		not_null<History*> history,
+ 		const SendingErrorRequest &request) {
+diff --git a/Telegram/SourceFiles/history/history_item_helpers.h b/Telegram/SourceFiles/history/history_item_helpers.h
+index d8a6f75..22b214e 100644
+--- a/Telegram/SourceFiles/history/history_item_helpers.h
++++ b/Telegram/SourceFiles/history/history_item_helpers.h
+@@ -10,6 +10,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "base/object_ptr.h"
+ 
+ class History;
++class HistoryItem;
++
++[[nodiscard]] bool CanLocallyHideSender(not_null<const HistoryItem*> item);
++[[nodiscard]] bool IsLocallyHiddenMessage(not_null<const HistoryItem*> item);
++[[nodiscard]] bool HasLocallyHiddenSenders(not_null<History*> history);
++void HideSenderLocally(not_null<History*> history, PeerId sender);
++void RestoreLocallyHiddenSenders(not_null<History*> history);
+ 
+ namespace style {
+ struct FlatLabel;
+diff --git a/Telegram/SourceFiles/history/view/history_view_context_menu.cpp b/Telegram/SourceFiles/history/view/history_view_context_menu.cpp
+index 3c72913..64f58aa 100644
+--- a/Telegram/SourceFiles/history/view/history_view_context_menu.cpp
++++ b/Telegram/SourceFiles/history/view/history_view_context_menu.cpp
+@@ -1788,6 +1788,13 @@ void FillContextMenuItems(
+ 	const auto hasWhoReactedItem = item
+ 		&& Api::WhoReactedExists(item, Api::WhoReactedList::All);
+ 
++	if (item && CanLocallyHideSender(item)) {
++		const auto history = item->history();
++		const auto sender = item->from()->id;
++		result->addAction(tr::lng_local_filter_hide_sender(tr::now), [=] {
++			HideSenderLocally(history, sender);
++		}, &st::menuIconBlock);
++	}
+ 	AddReplyToMessageAction(result, request, list);
+ 	if (item) {
+ 		const auto media = item->media();
+diff --git a/Telegram/SourceFiles/history/view/history_view_element.cpp b/Telegram/SourceFiles/history/view/history_view_element.cpp
+index db01849..78a1775 100644
+--- a/Telegram/SourceFiles/history/view/history_view_element.cpp
++++ b/Telegram/SourceFiles/history/view/history_view_element.cpp
+@@ -1639,7 +1639,7 @@ bool Element::isHiddenByGroup() const {
+ }
+ 
+ bool Element::isHidden() const {
+-	return isHiddenByGroup();
++	return isHiddenByGroup() || IsLocallyHiddenMessage(data());
+ }
+ 
+ void Element::overrideMedia(std::unique_ptr<Media> media) {
+diff --git a/Telegram/SourceFiles/window/window_peer_menu.cpp b/Telegram/SourceFiles/window/window_peer_menu.cpp
+index 4f7aa77..058cc5a 100644
+--- a/Telegram/SourceFiles/window/window_peer_menu.cpp
++++ b/Telegram/SourceFiles/window/window_peer_menu.cpp
+@@ -326,6 +326,7 @@ private:
+ 	void addTopicLink();
+ 	void addManageTopic();
+ 	void addManageChat();
++	void addRestoreLocalMessages();
+ 	void addCreatePoll();
+ 	void addCreateTodoList();
+ 	void addThemeEdit();
+@@ -1308,6 +1309,16 @@ void Filler::addManageTopic() {
+ 	}, &st::menuIconEdit);
+ }
+ 
++void Filler::addRestoreLocalMessages() {
++	const auto history = _peer->owner().history(_peer);
++	if (!HasLocallyHiddenSenders(history)) {
++		return;
++	}
++	_addAction(tr::lng_local_filter_restore(tr::now), [=] {
++		RestoreLocallyHiddenSenders(history);
++	}, &st::menuIconUnblock);
++}
++
+ void Filler::addManageChat() {
+ 	if (!EditPeerInfoBox::Available(_peer)) {
+ 		return;
+@@ -1897,6 +1908,7 @@ void Filler::fillChatsListActions() {
+ 	if (all.size() > kTopicsSearchMinCount) {
+ 		addSearchTopics();
+ 	}
++	addRestoreLocalMessages();
+ 	addManageChat();
+ 	addNewMembers();
+ 	addBoostChat();
+@@ -1969,6 +1981,7 @@ void Filler::fillHistoryActions() {
+ 	addCreateTopic();
+ 	addInfo();
+ 	addViewAsTopics();
++	addRestoreLocalMessages();
+ 	addManageChat();
+ 	addPostStory();
+ 	addStoryDrafts();
+@@ -2003,6 +2016,7 @@ void Filler::fillProfileActions() {
+ 	addPostStory();
+ 	addStoryDrafts();
+ 	addStoryArchive();
++	addRestoreLocalMessages();
+ 	addManageChat();
+ 	addSetPersonalChannel();
+ 	addTopicLink();
+@@ -2022,6 +2036,7 @@ void Filler::fillProfileActions() {
+ }
+ 
+ void Filler::fillRepliesActions() {
++	addRestoreLocalMessages();
+ 	if (_topic) {
+ 		addInfo();
+ 		addManageTopic();

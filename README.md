@@ -1,0 +1,38 @@
+# Personal Telegram Desktop: local sender filter
+
+Private build project for Windows x64. The repository contains a small patch, not a copy of all Telegram sources or any account data. GitHub Actions downloads official sources and dependencies onto a remote Windows machine.
+
+## Current status
+
+Patch prepared against official Telegram Desktop v7.4.7. Local patch application checks pass. Compilation and runtime behavior still require remote validation; this project is not a verified application until those checks succeed.
+
+## Use
+
+Right-click a participant's message in a group and choose **Hide this person's messages in this group**. Old and new regular messages from this account are hidden locally. The group menu has **Restore hidden messages in this group**, which restores all participants hidden in that group. Rules are separate for each Telegram account and group, and persist in local app settings. Nothing is added to Telegram's block list.
+
+The filter covers the main message list and topic/reply lists, excludes hidden messages from selection, suppresses their ordinary message notifications, and replaces preview content with "Hidden message". Existing notifications for the group are cleared when hiding a participant.
+
+Limitations: unread counters retain Telegram's server counts; quoted text in other people's messages, reactions, global search rows, typing indicators and shared-media browsing are not fully filtered. This is a local display preference, not a privacy boundary. Group migration to a new group ID requires setting the rule again. The restore action restores all hidden senders in the group.
+
+## First working build
+
+1. Obtain your own `api_id` and `api_hash` at https://my.telegram.org/apps following https://core.telegram.org/api/obtaining_api_id. These are application credentials, not your Telegram login code. Do not paste them into issues, commits or chat.
+2. In this private repository, open **Settings → Secrets and variables → Actions → New repository secret**. Add `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`.
+3. Open **Actions → Build personal Telegram for Windows → Run workflow**. Use `v7.4.7` for the initial validated base or `latest` for the newest stable upstream.
+4. After a successful Debug and Release build, download the ZIP from this repository's private **Releases** page. Extract to a separate folder and run `Start-LocalTelegram.cmd`. Sign into Telegram yourself. Keep the `profile` folder when replacing application files.
+
+Without both API secrets, manual/push runs only compile Debug with Telegram's limited test credentials and do not publish a usable application. Scheduled runs skip Windows entirely until credentials exist.
+
+## Updates and costs
+
+A daily small Linux job checks the newest stable upstream version and patch compatibility. It builds Windows only if that exact upstream version and patch combination has no existing Release. A patch conflict fails the job; it never silently drops the filter. Official in-app auto-updates are disabled so they cannot replace the custom client.
+
+The Windows machine needs substantial temporary storage and can take hours on a cold build. Those files and dependency caches stay at GitHub, not on your PC. GitHub Actions usage and cache storage for private repositories are subject to your account allowance and billing settings. Keep paid Actions spending disabled in your GitHub billing settings if you want a strict zero-cost limit. No paid runner is configured here.
+
+Updating the local application is currently a manual download from private Releases. No GitHub token is embedded in the application, and no Telegram session or message history is uploaded for building. Fully automatic local installation would need a separate authenticated updater for the private repository.
+
+## Verification and provenance
+
+`project.json` records the base version and patch hash. Each release includes `build-info.json`, the exact patch, GPL license, executable SHA-256 and a link to the build logs. SHA-256 detects accidental corruption; it is not independent proof of safety. Sources come from https://github.com/telegramdesktop/tdesktop and retain GPL-3.0 licensing.
+
+Runtime checklist before relying on a build: hide/unhide text, stickers and albums; reopen the group; restart the client; test a forum topic; receive a new message while the group is closed; verify another participant and private messages remain visible; confirm the participant is absent from Telegram's blocked list.

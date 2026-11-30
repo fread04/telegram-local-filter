@@ -1,0 +1,205 @@
+name: Build personal Telegram for Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable upstream tag, or latest'
+        default: 'v7.4.7'
+        required: true
+        type: string
+  schedule:
+    - cron: '23 7 * * *'
+  push:
+    branches: [main]
+    paths: ['patches/**', 'scripts/**', '.github/workflows/build.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-telegram-build
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      upstream_sha: ${{ steps.plan.outputs.upstream_sha }}
+      release_tag: ${{ steps.plan.outputs.release_tag }}
+      build: ${{ steps.plan.outputs.build }}
+      production: ${{ steps.plan.outputs.production }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Select upstream and check patch
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_VERSION: ${{ inputs.version || 'latest' }}
+          TG_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TG_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: python3 scripts/plan_build.py
+
+  windows:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 360
+    env:
+      UPSTREAM_TAG: ${{ needs.prepare.outputs.tag }}
+      UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream_sha }}
+      RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+      PREPARE_PATH: Telegram/build/prepare/prepare.py
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - name: Clean up preinstalled software.
+        shell: pwsh
+        run: |
+          $before = (Get-PSDrive C).Free / 1GB
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+          Remove-Item "C:\Android\android-sdk", "C:\Program Files\dotnet", "C:\Miniconda", "C:\msys64", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup", "$env:LOCALAPPDATA\Docker", "C:\ProgramData\DockerDesktop", "C:\Program Files\PostgreSQL", "C:\PostgreSQL", "C:\Program Files\MongoDB", "C:\Program Files\MySQL" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "C:\ghcup", "C:\cabal", "C:\Program Files\LLVM", "C:\vcpkg", "C:\tools\kotlinc", "C:\tools\php", "C:\tools\Apache24", "C:\tools\nginx-*", "C:\selenium", "C:\SeleniumWebDrivers", "C:\Program Files\R", "C:\Program Files (x86)\R", "C:\rtools*", "C:\Program Files\Google\Chrome*", "C:\Program Files (x86)\Google\Chrome*", "C:\Program Files\Mozilla Firefox*", "C:\ProgramData\Package Cache" -Recurse -Force -ErrorAction SilentlyContinue
+          # The _Instances registry is how vswhere finds Visual Studio.
+          Get-ChildItem "C:\ProgramData\Microsoft\VisualStudio\Packages" -Exclude _Instances -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item C:\hostedtoolcache\windows\Go*, C:\hostedtoolcache\windows\Ruby*, C:\hostedtoolcache\windows\PyPy*, C:\hostedtoolcache\windows\Java_*, C:\hostedtoolcache\windows\NuGet* -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Host ('{0:N1} GB -> {1:N1} GB free' -f $before, ((Get-PSDrive C).Free / 1GB))
+          exit 0
+
+      - name: Prepare directories
+        run: |
+          mkdir %userprofile%\TBuild\Libraries
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+          echo LibrariesPath=%GITHUB_WORKSPACE%\TBuild\Libraries\win64>>%GITHUB_ENV%
+
+      - name: Checkout patch project
+        uses: actions/checkout@v7
+        with:
+          path: filter
+          persist-credentials: false
+
+      - name: Checkout official Telegram
+        uses: actions/checkout@v7
+        with:
+          repository: telegramdesktop/tdesktop
+          ref: ${{ needs.prepare.outputs.upstream_sha }}
+          submodules: recursive
+          path: TBuild/tdesktop
+          persist-credentials: false
+
+      - name: Apply local filter
+        working-directory: TBuild/tdesktop
+        run: |
+          git apply --check %GITHUB_WORKSPACE%\filter\patches\local-message-filter.patch
+          if errorlevel 1 exit /b 1
+          git apply %GITHUB_WORKSPACE%\filter\patches\local-message-filter.patch
+          if errorlevel 1 exit /b 1
+          git diff --check
+
+      - name: Read SDK and dependency cache key
+        shell: bash
+        run: |
+          DOCPATH="$TBUILD/tdesktop/docs/building-win.md"
+          SDK="$(sed -n 's/.*\*\*\(10\.[0-9.]*\)\*\* SDK version.*/\1/p' "$DOCPATH" | head -1)"
+          test -n "$SDK"
+          echo "SDK=$SDK" >> "$GITHUB_ENV"
+          echo "CACHE_KEY=$(sha256sum "$TBUILD/tdesktop/$PREPARE_PATH" | cut -d' ' -f1)-$SDK" >> "$GITHUB_ENV"
+          git config --global user.email "build@localhost"
+          git config --global user.name "Personal Telegram build"
+
+      - uses: Eden-CI/msvc-dev-cmd@master
+        with:
+          arch: x64
+          sdk: ${{ env.SDK }}
+          toolset: '14.44'
+
+      - name: Third-party tools cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: windows-x64-third-party-${{ env.CACHE_KEY }}
+
+      - name: Libraries cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: windows-x64-libraries-${{ env.CACHE_KEY }}
+
+      - name: Prepare libraries on remote machine
+        env:
+          PRODUCTION: ${{ needs.prepare.outputs.production }}
+        run: |
+          set CARGO_INCREMENTAL=0
+          if "%PRODUCTION%"=="true" (
+            call %TBUILD%\tdesktop\Telegram\build\prepare\win.bat silent
+          ) else (
+            call %TBUILD%\tdesktop\Telegram\build\prepare\win.bat skip-release silent
+          )
+          if errorlevel 1 exit /b 1
+
+      - name: Compile Debug with test credentials
+        working-directory: TBuild/tdesktop/Telegram
+        run: |
+          call configure.bat x64 -D TDESKTOP_API_TEST=ON -D CMAKE_CONFIGURATION_TYPES=Debug -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON -D DESKTOP_APP_ENABLE_LTO=OFF
+          if errorlevel 1 exit /b 1
+          cmake --build ..\out --config Debug --target Telegram --parallel 4
+          if errorlevel 1 exit /b 1
+
+      - name: Compile personal Release
+        if: needs.prepare.outputs.production == 'true'
+        working-directory: TBuild/tdesktop/Telegram
+        env:
+          TG_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TG_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          call configure.bat x64 -D TDESKTOP_API_TEST=OFF -D TDESKTOP_API_ID=%TG_API_ID% -D TDESKTOP_API_HASH=%TG_API_HASH% -D CMAKE_CONFIGURATION_TYPES=Release -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON -D DESKTOP_APP_ENABLE_LTO=OFF
+          if errorlevel 1 exit /b 1
+          cmake --build ..\out --config Release --target Telegram --parallel 4
+          if errorlevel 1 exit /b 1
+
+      - name: Package personal application
+        if: needs.prepare.outputs.production == 'true'
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:GITHUB_WORKSPACE 'package'
+          New-Item -ItemType Directory -Path $package -Force | Out-Null
+          Copy-Item -LiteralPath "$env:TBUILD\tdesktop\out\Release\Telegram.exe" -Destination $package
+          Copy-Item -LiteralPath 'filter/LICENSE','filter/project.json','filter/patches/local-message-filter.patch','filter/scripts/Start-LocalTelegram.cmd' -Destination $package
+          @{upstream_tag=$env:UPSTREAM_TAG; upstream_commit=$env:UPSTREAM_SHA; build_commit='${{ github.sha }}'; run_url='https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}'} | ConvertTo-Json | Set-Content -LiteralPath "$package/build-info.json" -Encoding utf8
+          Get-FileHash -LiteralPath "$package/Telegram.exe" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  Telegram.exe" } | Set-Content -LiteralPath "$package/SHA256SUMS.txt" -Encoding ascii
+
+      - name: Upload release files
+        if: needs.prepare.outputs.production == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: personal-telegram-windows-x64
+          path: package/
+          retention-days: 7
+
+  publish:
+    needs: [prepare, windows]
+    if: needs.prepare.outputs.production == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: personal-telegram-windows-x64
+          path: package
+      - name: Publish private download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          UPSTREAM_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          cd package
+          zip -r ../TelegramLocal-Windows-x64.zip .
+          cd ..
+          sha256sum TelegramLocal-Windows-x64.zip > SHA256SUMS.txt
+          gh release create "$RELEASE_TAG" TelegramLocal-Windows-x64.zip SHA256SUMS.txt --title "Personal Telegram $UPSTREAM_TAG" --notes "Built from official upstream plus the local sender filter. See build-info.json and the included patch. Built-in official updates are disabled; download new personal builds from this private repository."
