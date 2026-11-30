@@ -124,7 +124,8 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ env.LibrariesPath }}
-          key: windows-x64-libraries-${{ env.CACHE_KEY }}
+          key: windows-x64-libraries-${{ env.CACHE_KEY }}-${{ needs.prepare.outputs.production == 'true' && 'full' || 'debug' }}
+          restore-keys: windows-x64-libraries-${{ env.CACHE_KEY }}
 
       - name: Prepare libraries on remote machine
         env:
