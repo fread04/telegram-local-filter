@@ -21,7 +21,7 @@ Limitations: unread counters retain Telegram's server counts; quoted text in oth
 3. Open **Actions → Build personal Telegram for Windows → Run workflow**. Use `v7.4.7` for the initial validated base or `latest` for the newest stable upstream.
 4. After a successful Debug and Release build, download the ZIP from this repository's private **Releases** page. Extract to a separate folder and run `Start-LocalTelegram.cmd`. Sign into Telegram yourself. Keep the `profile` folder when replacing application files.
 
-Without both API secrets, manual/push runs only compile Debug with Telegram's limited test credentials and do not publish a usable application. Scheduled runs skip Windows entirely until credentials exist.
+Without both API secrets, manual runs only compile Debug with Telegram's limited test credentials and do not publish a usable application. Scheduled runs skip Windows entirely until credentials exist. Commits do not automatically start another expensive Windows build.
 
 ## Updates and costs
 

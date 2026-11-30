@@ -10,9 +10,6 @@ on:
         type: string
   schedule:
     - cron: '23 7 * * *'
-  push:
-    branches: [main]
-    paths: ['patches/**', 'scripts/**', '.github/workflows/build.yml']
 
 permissions:
   contents: read
@@ -111,7 +108,7 @@ jobs:
           git config --global user.email "build@localhost"
           git config --global user.name "Personal Telegram build"
 
-      - uses: Eden-CI/msvc-dev-cmd@master
+      - uses: Eden-CI/msvc-dev-cmd@1bd71f95d6f3d1b2b3395b335cc63bcdc90cf223
         with:
           arch: x64
           sdk: ${{ env.SDK }}
