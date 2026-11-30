@@ -14,10 +14,10 @@ index c779f5c..b862e4a 100644
  "lng_switch_to_this" = "Continue in English";
  
 diff --git a/Telegram/SourceFiles/data/data_session.cpp b/Telegram/SourceFiles/data/data_session.cpp
-index 99b83fa..95ca837 100644
+index 99b83fa..20fda9c 100644
 --- a/Telegram/SourceFiles/data/data_session.cpp
 +++ b/Telegram/SourceFiles/data/data_session.cpp
-@@ -2309,6 +2309,26 @@ rpl::producer<not_null<HistoryItem*>> Session::itemShowHighlightRequest() const
+@@ -2309,6 +2309,24 @@ rpl::producer<not_null<HistoryItem*>> Session::itemShowHighlightRequest() const
  	return _itemShowHighlightRequest.events();
  }
  
@@ -34,9 +34,7 @@ index 99b83fa..95ca837 100644
 +		requestItemViewRefresh(item);
 +		requestItemResize(item);
 +		requestItemRepaint(item);
-+		_session->changes().messageUpdated(
-+			item,
-+			Data::MessageUpdate::Flag::DialogRowRefresh);
++		item->invalidateChatListEntry();
 +	}
 +	history->updateChatListEntry();
 +}
