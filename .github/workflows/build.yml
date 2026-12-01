@@ -230,8 +230,8 @@ jobs:
           path: |
             ${{ env.TBUILD }}\tdesktop\out
             ${{ env.TBUILD }}\release-source-times.json
-          key: windows-x64-objects-v1-${{ env.CACHE_KEY }}-${{ steps.release-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: windows-x64-objects-v1-${{ env.CACHE_KEY }}-${{ steps.release-key.outputs.key }}-
+          key: windows-x64-objects-v2-${{ env.CACHE_KEY }}-${{ steps.release-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: windows-x64-objects-v2-${{ env.CACHE_KEY }}-${{ steps.release-key.outputs.key }}-
 
       - name: Preserve timestamps only for identical sources
         id: warm-mode

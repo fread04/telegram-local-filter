@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 
-SCHEMA = 1
+SCHEMA = 2
 
 
 def digest(path):
@@ -26,21 +26,29 @@ def tracked_files(root):
         if not name:
             continue
         path = root / name
-        if not path.resolve().is_relative_to(root) or path.is_symlink():
-            raise ValueError('Source file must stay inside the checkout')
-        if path.is_file():
+        if not path.parent.resolve().is_relative_to(root):
+            raise ValueError('Source parent must stay inside the checkout: ' + name)
+        if path.is_symlink():
+            yield name, path
+        elif not path.resolve().is_relative_to(root):
+            raise ValueError('Source file must stay inside the checkout: ' + name)
+        elif path.is_file():
             yield name, path
 
 
 def snapshot(root, manifest):
     files = {}
+    links = {}
     for name, path in tracked_files(root):
+        if path.is_symlink():
+            links[name] = os.readlink(path)
+            continue
         info = path.stat()
         files[name] = [info.st_size, info.st_mtime_ns, digest(path)]
     manifest.write_text(json.dumps({
-        'schema': SCHEMA, 'root': str(root), 'files': files
+        'schema': SCHEMA, 'root': str(root), 'files': files, 'links': links
     }), encoding='utf-8')
-    return len(files)
+    return len(files) + len(links)
 
 
 def restore(root, manifest, with_mode=False):
@@ -49,8 +57,12 @@ def restore(root, manifest, with_mode=False):
         raise ValueError('Incompatible build snapshot')
     unchanged = changed = 0
     current = set()
+    links = {}
     modified = set()
     for name, path in tracked_files(root):
+        if path.is_symlink():
+            links[name] = os.readlink(path)
+            continue
         current.add(name)
         info = path.stat()
         previous = saved['files'].get(name)
@@ -62,7 +74,7 @@ def restore(root, manifest, with_mode=False):
             changed += 1
             modified.add(name)
     modified.update(set(saved['files']) - current)
-    portable_objects = all(
+    portable_objects = links == saved['links'] and all(
         name.startswith('Telegram/SourceFiles/')
         and Path(name).suffix.lower() in ('.cpp', '.cc', '.c')
         for name in modified)
@@ -91,7 +103,7 @@ def cache_key(root):
     if not compiler:
         raise RuntimeError('MSVC x64 environment is required')
     parts = [
-        'release-msvc-no-symbols-no-lto-v1', str(root), digest(Path(compiler)),
+        'release-msvc-no-symbols-no-lto-v2', str(root), digest(Path(compiler)),
         os.environ['ImageVersion'], os.environ['VCToolsVersion'],
         os.environ['SDK'], os.environ['TG_API_ID'], os.environ['TG_API_HASH'],
     ]

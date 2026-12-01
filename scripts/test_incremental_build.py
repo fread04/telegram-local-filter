@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import tempfile
@@ -5,7 +6,7 @@ import time
 import unittest
 from pathlib import Path
 
-from incremental_build import restore, snapshot
+from incremental_build import SCHEMA, restore, snapshot
 
 
 class IncrementalBuildTest(unittest.TestCase):
@@ -39,7 +40,7 @@ class IncrementalBuildTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             manifest = root / 'snapshot.json'
-            manifest.write_text('{"schema":1,"root":"elsewhere","files":{}}')
+            manifest.write_text(json.dumps({'schema': SCHEMA, 'root': 'elsewhere', 'files': {}, 'links': {}}))
             with self.assertRaises(ValueError):
                 restore(root, manifest)
 
@@ -60,6 +61,27 @@ class IncrementalBuildTest(unittest.TestCase):
             (source / 'filter.h').write_text('new')
             self.assertFalse(restore(root, manifest, with_mode=True)[2])
             (source / 'filter.h').unlink()
+            self.assertFalse(restore(root, manifest, with_mode=True)[2])
+
+    def test_links_are_fingerprinted_without_reading_their_targets(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            (root / 'header.h').write_text('old')
+            try:
+                (root / 'linked.h').symlink_to('header.h')
+                (root / 'outside.h').symlink_to('../missing-outside-target.h')
+            except OSError as error:
+                self.skipTest(str(error))
+            subprocess.run(['git', 'add', '.'], cwd=root, check=True)
+            manifest = root / 'snapshot.json'
+            snapshot(root, manifest)
+            saved = json.loads(manifest.read_text())
+            self.assertEqual(saved['links']['outside.h'], '../missing-outside-target.h')
+            self.assertNotIn('outside.h', saved['files'])
+            self.assertTrue(restore(root, manifest, with_mode=True)[2])
+            (root / 'linked.h').unlink()
+            (root / 'linked.h').symlink_to('outside.h')
             self.assertFalse(restore(root, manifest, with_mode=True)[2])
 
 
