@@ -115,13 +115,15 @@ jobs:
           toolset: '14.44'
 
       - name: Third-party tools cache
-        uses: actions/cache@v6
+        id: tools-cache
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.TBUILD }}\ThirdParty
           key: windows-x64-third-party-${{ env.CACHE_KEY }}
 
       - name: Libraries cache
-        uses: actions/cache@v6
+        id: libraries-cache
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.LibrariesPath }}
           key: windows-x64-libraries-${{ env.CACHE_KEY }}-${{ needs.prepare.outputs.production == 'true' && 'full' || 'debug' }}
@@ -139,12 +141,26 @@ jobs:
           )
           if errorlevel 1 exit /b 1
 
+      - name: Save prepared tools before compiling application
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.TBUILD }}\ThirdParty
+          key: windows-x64-third-party-${{ env.CACHE_KEY }}
+
+      - name: Save prepared libraries before compiling application
+        if: steps.libraries-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.LibrariesPath }}
+          key: windows-x64-libraries-${{ env.CACHE_KEY }}-${{ needs.prepare.outputs.production == 'true' && 'full' || 'debug' }}
+
       - name: Compile Debug with test credentials
         working-directory: TBuild/tdesktop/Telegram
         run: |
           call configure.bat x64 -D TDESKTOP_API_TEST=ON -D CMAKE_CONFIGURATION_TYPES=Debug -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON -D DESKTOP_APP_ENABLE_LTO=OFF
           if errorlevel 1 exit /b 1
-          cmake --build ..\out --config Debug --target Telegram --parallel 4
+          cmake --build ..\out --config Debug --target Telegram --parallel 2
           if errorlevel 1 exit /b 1
 
       - name: Compile personal Release
@@ -156,7 +172,7 @@ jobs:
         run: |
           call configure.bat x64 -D TDESKTOP_API_TEST=OFF -D TDESKTOP_API_ID=%TG_API_ID% -D TDESKTOP_API_HASH=%TG_API_HASH% -D CMAKE_CONFIGURATION_TYPES=Release -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON -D DESKTOP_APP_ENABLE_LTO=OFF
           if errorlevel 1 exit /b 1
-          cmake --build ..\out --config Release --target Telegram --parallel 4
+          cmake --build ..\out --config Release --target Telegram --parallel 2
           if errorlevel 1 exit /b 1
 
       - name: Package personal application
