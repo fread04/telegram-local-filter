@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -63,7 +64,8 @@ def build(root, minutes):
         '--target', 'Telegram', '--parallel', '1', '--',
         '/p:PreferredToolArchitecture=x64', '/p:CL_MPCount=1',
         '/clp:PerformanceSummary',
-    ], creationflags=subprocess.CREATE_NO_WINDOW)
+    ], stdout=sys.stdout, stderr=subprocess.STDOUT,
+       creationflags=subprocess.CREATE_NO_WINDOW)
     started = time.monotonic()
     next_report = 0
     low_memory_ticks = 0
