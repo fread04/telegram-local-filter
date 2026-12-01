@@ -275,6 +275,7 @@ jobs:
           $package = Join-Path $env:GITHUB_WORKSPACE 'package'
           New-Item -ItemType Directory -Path $package -Force | Out-Null
           Copy-Item -LiteralPath "$env:TBUILD\tdesktop\out\Release\Telegram.exe" -Destination $package
+          Copy-Item -LiteralPath "$env:TBUILD\tdesktop\out\Release\modules" -Destination $package -Recurse
           Copy-Item -LiteralPath 'filter/LICENSE','filter/project.json','filter/patches/local-message-filter.patch','filter/scripts/Start-LocalTelegram.cmd' -Destination $package
           @{upstream_tag=$env:UPSTREAM_TAG; upstream_commit=$env:UPSTREAM_SHA; build_commit='${{ github.sha }}'; run_url='https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}'} | ConvertTo-Json | Set-Content -LiteralPath "$package/build-info.json" -Encoding utf8
           Get-FileHash -LiteralPath "$package/Telegram.exe" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  Telegram.exe" } | Set-Content -LiteralPath "$package/SHA256SUMS.txt" -Encoding ascii
