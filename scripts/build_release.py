@@ -1,6 +1,7 @@
 import argparse
 import ctypes
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -45,9 +46,11 @@ def checkpoint_reason(elapsed, budget, available_commit, disk_free, low_memory_t
 
 def stop_tree(process):
     if process.poll() is None:
-        subprocess.run(
+        stopped = subprocess.run(
             ['taskkill.exe', '/PID', str(process.pid), '/T', '/F'],
-            check=False, creationflags=subprocess.CREATE_NO_WINDOW)
+            check=False, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+        if stopped.returncode and process.poll() is None:
+            raise RuntimeError('Compiler tree could not be stopped safely')
         process.wait(timeout=30)
 
 
@@ -100,4 +103,8 @@ if __name__ == '__main__':
     root = arguments.root.absolute()
     if not (root / 'out').is_dir():
         parser.error('configured build directory is missing')
-    raise SystemExit(build(root, arguments.minutes))
+    result = build(root, arguments.minutes)
+    if os.environ.get('GITHUB_OUTPUT'):
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            output.write('cache_safe=true\n')
+    raise SystemExit(result)

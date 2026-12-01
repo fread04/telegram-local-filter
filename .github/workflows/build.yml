@@ -254,7 +254,7 @@ jobs:
 
       - name: Record sources for the next incremental build
         id: release-snapshot
-        if: always() && (steps.release-build.outcome == 'success' || steps.release-build.outcome == 'failure')
+        if: always() && steps.release-build.outputs.cache_safe == 'true'
         continue-on-error: true
         run: python filter\scripts\incremental_build.py snapshot "%TBUILD%\tdesktop" "%TBUILD%\release-source-times.json"
 

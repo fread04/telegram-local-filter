@@ -1,7 +1,8 @@
 import sys
+import subprocess
 import unittest
 
-from build_release import GIB, checkpoint_reason, memory_status
+from build_release import GIB, checkpoint_reason, memory_status, stop_tree
 
 
 class ResourceGuardTest(unittest.TestCase):
@@ -25,6 +26,19 @@ class ResourceGuardTest(unittest.TestCase):
         self.assertGreater(memory.total_physical, 0)
         self.assertGreater(memory.available_commit, 0)
         self.assertLessEqual(memory.available_commit, memory.commit_limit)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows process tree')
+    def test_checkpoint_stops_its_own_process(self):
+        process = subprocess.Popen(
+            [sys.executable, '-c', 'import time; time.sleep(30)'],
+            creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            stop_tree(process)
+            self.assertIsNotNone(process.poll())
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
 
 
 if __name__ == '__main__':
