@@ -253,12 +253,12 @@ jobs:
 
       - name: Record sources for the next incremental build
         id: release-snapshot
-        if: steps.release-build.outcome == 'success'
+        if: always() && (steps.release-build.outcome == 'success' || steps.release-build.outcome == 'failure')
         continue-on-error: true
         run: python filter\scripts\incremental_build.py snapshot "%TBUILD%\tdesktop" "%TBUILD%\release-source-times.json"
 
       - name: Save compiled Release objects
-        if: steps.release-snapshot.outcome == 'success'
+        if: always() && steps.release-snapshot.outcome == 'success'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
