@@ -1,6 +1,6 @@
 # Personal Telegram Desktop: local sender filter
 
-Private build project for Windows x64. The repository contains a small patch, not a copy of all Telegram sources or any account data. GitHub Actions downloads official sources and dependencies onto a remote Windows machine.
+Public build project for Windows x64. The repository contains a small patch, not a copy of all Telegram sources or any account data. GitHub Actions downloads official sources and dependencies onto a remote Windows machine.
 
 ## Current status
 
@@ -17,15 +17,15 @@ Limitations: unread counters retain Telegram's server counts; quoted text in oth
 ## First working build
 
 1. Obtain your own `api_id` and `api_hash` at https://my.telegram.org/apps following https://core.telegram.org/api/obtaining_api_id. These are application credentials, not your Telegram login code. Do not paste them into issues, commits or chat.
-2. In this private repository, open **Settings → Secrets and variables → Actions → New repository secret**. Add `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`.
+2. In your own repository, open **Settings → Secrets and variables → Actions → New repository secret**. Add `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`.
 3. Open **Actions → Build personal Telegram for Windows → Run workflow**. Use `v7.4.7` for the initial validated base or `latest` for the newest stable upstream.
-4. After a successful Release build, download the ZIP from this repository's private **Releases** page. Extract to a separate folder and run `Start-LocalTelegram.cmd`. Sign into Telegram yourself. Keep the `profile` folder when replacing application files. Enable **full_debug** only when you also need the slow full Debug validation.
+4. After a successful Release build, download the ZIP from this repository's **Releases** page. Extract to a separate folder and run `Start-LocalTelegram.cmd`. Sign into Telegram yourself. Keep the `profile` folder when replacing application files. Enable **full_debug** only when you also need the slow full Debug validation.
 
-Without both API secrets, manual runs only compile Debug with Telegram's limited test credentials and do not publish a usable application. Scheduled runs skip Windows entirely until credentials exist. Commits do not automatically start another expensive Windows build.
+Without both API secrets, manual runs only compile Debug with Telegram's limited test credentials and do not publish a usable application. Commits do not automatically start another expensive Windows build.
 
 ## Updates and costs
 
-A daily small Linux job checks the newest stable upstream version and patch compatibility. It builds Windows only if that exact upstream version and patch combination has no existing Release. A patch conflict fails the job; it never silently drops the filter. Official in-app auto-updates are disabled so they cannot replace the custom client.
+Builds are manual only. The prepare job checks the selected stable upstream version and patch compatibility, and builds Windows only if that exact upstream version and patch combination has no existing Release. The workflow refuses to start its prepare job in a private repository. A patch conflict fails the job; it never silently drops the filter. Official in-app auto-updates are disabled so they cannot replace the custom client.
 
 Ordinary production updates compile Release only. The initial full Debug has already validated the filter; full Debug remains an explicit manual option. Every update still checks patch application, source tracking tests and the complete Release build dependency graph.
 
@@ -33,13 +33,13 @@ The optimized workflow saves the Release build tree, including object files and 
 
 MSVC precompiled headers are machine-specific ([Microsoft documentation](https://learn.microsoft.com/en-us/cpp/build/creating-precompiled-header-files)). On a restored build, `/Y-` prevents loading a cached PCH while CMake's forced header includes remain active. Reuse is deliberately conservative: identical sources or edits limited to ordinary `.cpp`/`.cc`/`.c` files under `Telegram/SourceFiles` can reuse objects. Header, generator, asset or build-input changes discard the cached output tree. Upstream Telegram version changes may therefore still need a full Release build. This path still needs remote warm-cache validation.
 
-The already-running initial build predates the object-cache steps. The first run of the optimized workflow must populate that cache; later runs can benefit from it. Warm-cache speed has not yet been measured. Larger upstream changes may still take hours; the final executable must be linked when its inputs change.
+Previous private builds were stopped after the included-minute alert. No Release object cache has been confirmed saved. The next build must populate that cache before later runs can benefit from it. Warm-cache speed has not yet been measured. Larger upstream changes may still take hours; the final executable must be linked when its inputs change.
 
-Release compilation now has a 150-minute checkpoint and monitors available memory and disk. A checkpoint exits the compiler step with code 75, then snapshots source timestamps and saves partial objects. Rerunning the workflow can resume from that cache. The pagefile is placed on the remote D: drive, preserving C: space for build files. Cache saving is attempted after ordinary compiler failures too; an abrupt runner shutdown can still prevent it.
+Release compilation now has a 300-minute checkpoint and monitors available memory and disk. A checkpoint exits the compiler step with code 75, then snapshots source timestamps and saves partial objects. Rerunning the workflow can resume from that cache. The pagefile is placed on the remote D: drive, preserving C: space for build files. Cache saving is attempted after ordinary compiler failures too; an abrupt runner shutdown can still prevent it.
 
-The Windows machine needs substantial temporary storage and can take hours on a cold build. Those files and dependency caches stay at GitHub, not on your PC. GitHub Actions usage and cache storage for private repositories are subject to your account allowance and billing settings. Keep paid Actions spending disabled in your GitHub billing settings if you want a strict zero-cost limit. No paid runner is configured here.
+The Windows machine needs substantial temporary storage and can take hours on a cold build. Those files and dependency caches stay at GitHub, not on your PC. Standard GitHub-hosted build compute is free for public repositories. Cache and artifact storage still have their own limits and billing rules; keep the account Actions budget at zero. Windows must report at least four logical CPUs and 15 GiB of physical memory before expensive preparation starts. Keep paid Actions spending disabled in your GitHub billing settings if you want a strict zero-cost limit. No paid runner is configured here.
 
-Updating the local application is currently a manual download from private Releases. No GitHub token is embedded in the application, and no Telegram session or message history is uploaded for building. Fully automatic local installation would need a separate authenticated updater for the private repository.
+Updating the local application is currently a manual download from Releases. No GitHub token is embedded in the application, and no Telegram session or message history is uploaded for building. Fully automatic local installation is not implemented. Public code, build logs and release downloads are visible to everyone. Telegram application credentials remain in repository Actions secrets and are never committed; as with any Telegram client, application credentials are compiled into the executable. Telegram account sessions and local filtering rules are never part of the build.
 
 ## Verification and provenance
 

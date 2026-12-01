@@ -12,8 +12,6 @@ on:
         description: 'Also run the slow full Debug validation'
         default: false
         type: boolean
-  schedule:
-    - cron: '23 7 * * *'
 
 permissions:
   contents: read
@@ -24,6 +22,7 @@ concurrency:
 
 jobs:
   prepare:
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
@@ -60,6 +59,13 @@ jobs:
       run:
         shell: cmd
     steps:
+      - name: Verify public runner resources
+        shell: pwsh
+        run: |
+          $machine = Get-CimInstance Win32_ComputerSystem
+          Write-Host ('Public standard runner: {0} logical CPUs, {1:N1} GiB RAM' -f $machine.NumberOfLogicalProcessors, ($machine.TotalPhysicalMemory / 1GB))
+          if ($machine.NumberOfLogicalProcessors -lt 4 -or $machine.TotalPhysicalMemory -lt 15GB) { throw 'Expected the standard public Windows runner; stopping before compilation.' }
+
       - name: Clean up preinstalled software.
         shell: pwsh
         run: |
@@ -252,7 +258,7 @@ jobs:
         run: |
           call configure.bat x64 -D TDESKTOP_API_TEST=OFF -D TDESKTOP_API_ID=%TG_API_ID% -D TDESKTOP_API_HASH=%TG_API_HASH% -D CMAKE_CONFIGURATION_TYPES=Release -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON -D DESKTOP_APP_ENABLE_LTO=OFF
           if errorlevel 1 exit /b 1
-          python %GITHUB_WORKSPACE%\filter\scripts\build_release.py "%TBUILD%\tdesktop" --minutes 150
+          python %GITHUB_WORKSPACE%\filter\scripts\build_release.py "%TBUILD%\tdesktop" --minutes 300
           exit /b %errorlevel%
 
       - name: Record sources for the next incremental build
@@ -302,7 +308,7 @@ jobs:
         with:
           name: personal-telegram-windows-x64
           path: package
-      - name: Publish private download
+      - name: Publish download
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -314,4 +320,4 @@ jobs:
           zip -r ../TelegramLocal-Windows-x64.zip .
           cd ..
           sha256sum TelegramLocal-Windows-x64.zip > SHA256SUMS.txt
-          gh release create "$RELEASE_TAG" TelegramLocal-Windows-x64.zip SHA256SUMS.txt --target "$BUILD_COMMIT" --title "Personal Telegram $UPSTREAM_TAG" --notes "Built from official upstream plus the local sender filter. See build-info.json and the included patch. Built-in official updates are disabled; download new personal builds from this private repository."
+          gh release create "$RELEASE_TAG" TelegramLocal-Windows-x64.zip SHA256SUMS.txt --target "$BUILD_COMMIT" --title "Personal Telegram $UPSTREAM_TAG" --notes "Built from official upstream plus the local sender filter. See build-info.json and the included patch. Built-in official updates are disabled; download new personal builds from this repository."
