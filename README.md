@@ -33,6 +33,8 @@ The optimized workflow saves the Release build tree, including object files and 
 
 The already-running initial build predates the object-cache steps. The first run of the optimized workflow must populate that cache; later runs can benefit from it. Warm-cache speed has not yet been measured. Larger upstream changes may still take hours; the final executable must be linked when its inputs change.
 
+Release compilation now has a 150-minute checkpoint and monitors available memory and disk. A checkpoint exits the compiler step with code 75, then snapshots source timestamps and saves partial objects. Rerunning the workflow can resume from that cache. The pagefile is placed on the remote D: drive, preserving C: space for build files. Cache saving is attempted after ordinary compiler failures too; an abrupt runner shutdown can still prevent it.
+
 The Windows machine needs substantial temporary storage and can take hours on a cold build. Those files and dependency caches stay at GitHub, not on your PC. GitHub Actions usage and cache storage for private repositories are subject to your account allowance and billing settings. Keep paid Actions spending disabled in your GitHub billing settings if you want a strict zero-cost limit. No paid runner is configured here.
 
 Updating the local application is currently a manual download from private Releases. No GitHub token is embedded in the application, and no Telegram session or message history is uploaded for building. Fully automatic local installation would need a separate authenticated updater for the private repository.
