@@ -70,8 +70,8 @@ jobs:
       - name: Reserve virtual memory on remote machine
         uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc
         with:
-          minimum-size: 32GB
-          maximum-size: 32GB
+          minimum-size: 16GB
+          maximum-size: 16GB
           disk-root: 'C:'
 
       - name: Report remote memory
@@ -179,18 +179,37 @@ jobs:
           path: ${{ env.LibrariesPath }}
           key: windows-x64-libraries-${{ env.CACHE_KEY }}-${{ needs.prepare.outputs.production == 'true' && 'full' || 'debug' }}-${{ steps.prepare-libraries.outcome == 'success' && 'ready' || github.run_id }}
 
+      - name: Compress generated build directory on remote disk
+        run: |
+          if not exist "%TBUILD%\tdesktop\out" mkdir "%TBUILD%\tdesktop\out"
+          compact /c /q "%TBUILD%\tdesktop\out"
+          if errorlevel 1 exit /b 1
+
       - name: Compile Debug with test credentials
         working-directory: TBuild/tdesktop/Telegram
+        env:
+          _CL_: /MP1
         run: |
           call configure.bat x64 -D TDESKTOP_API_TEST=ON -D CMAKE_CONFIGURATION_TYPES=Debug -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON -D DESKTOP_APP_ENABLE_LTO=OFF
           if errorlevel 1 exit /b 1
           cmake --build ..\out --config Debug --target Telegram --parallel 2 -- /p:PreferredToolArchitecture=x64 /p:CL_MPCount=2
           if errorlevel 1 exit /b 1
 
+      - name: Remove Debug build products before Release
+        if: needs.prepare.outputs.production == 'true'
+        working-directory: TBuild/tdesktop/Telegram
+        run: cmake --build ..\out --config Debug --target clean
+
+      - name: Report available disk before Release
+        if: needs.prepare.outputs.production == 'true'
+        shell: pwsh
+        run: Get-PSDrive C,D | Select-Object Name, Free, Used
+
       - name: Compile personal Release
         if: needs.prepare.outputs.production == 'true'
         working-directory: TBuild/tdesktop/Telegram
         env:
+          _CL_: /MP1
           TG_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TG_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: |
