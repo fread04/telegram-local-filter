@@ -234,6 +234,7 @@ jobs:
           restore-keys: windows-x64-objects-v1-${{ env.CACHE_KEY }}-${{ steps.release-key.outputs.key }}-
 
       - name: Preserve timestamps only for identical sources
+        id: warm-mode
         if: needs.prepare.outputs.production == 'true' && steps.release-cache.outputs.cache-matched-key != ''
         run: python filter\scripts\incremental_build.py restore "%TBUILD%\tdesktop" "%TBUILD%\release-source-times.json"
 
@@ -242,7 +243,7 @@ jobs:
         if: needs.prepare.outputs.production == 'true'
         working-directory: TBuild/tdesktop/Telegram
         env:
-          _CL_: /MP1
+          _CL_: ${{ steps.warm-mode.outputs.flags || '/MP1' }}
           TG_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TG_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: |

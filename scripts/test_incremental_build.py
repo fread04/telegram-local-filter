@@ -43,6 +43,25 @@ class IncrementalBuildTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 restore(root, manifest)
 
+    def test_cpp_only_edits_allow_portable_objects_but_headers_do_not(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            source = root / 'Telegram' / 'SourceFiles'
+            source.mkdir(parents=True)
+            (source / 'filter.cpp').write_text('old')
+            (source / 'filter.h').write_text('old')
+            subprocess.run(['git', 'add', '.'], cwd=root, check=True)
+            manifest = root / 'snapshot.json'
+            snapshot(root, manifest)
+            self.assertTrue(restore(root, manifest, with_mode=True)[2])
+            (source / 'filter.cpp').write_text('new')
+            self.assertTrue(restore(root, manifest, with_mode=True)[2])
+            (source / 'filter.h').write_text('new')
+            self.assertFalse(restore(root, manifest, with_mode=True)[2])
+            (source / 'filter.h').unlink()
+            self.assertFalse(restore(root, manifest, with_mode=True)[2])
+
 
 if __name__ == '__main__':
     unittest.main()

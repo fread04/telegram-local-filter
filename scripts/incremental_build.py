@@ -43,12 +43,15 @@ def snapshot(root, manifest):
     return len(files)
 
 
-def restore(root, manifest):
+def restore(root, manifest, with_mode=False):
     saved = json.loads(manifest.read_text(encoding='utf-8'))
     if saved['schema'] != SCHEMA or saved['root'] != str(root):
         raise ValueError('Incompatible build snapshot')
     unchanged = changed = 0
+    current = set()
+    modified = set()
     for name, path in tracked_files(root):
+        current.add(name)
         info = path.stat()
         previous = saved['files'].get(name)
         if previous and previous[0] == info.st_size and previous[2] == digest(path):
@@ -57,7 +60,30 @@ def restore(root, manifest):
         else:
             os.utime(path, None)
             changed += 1
+            modified.add(name)
+    modified.update(set(saved['files']) - current)
+    portable_objects = all(
+        name.startswith('Telegram/SourceFiles/')
+        and Path(name).suffix.lower() in ('.cpp', '.cc', '.c')
+        for name in modified)
+    if with_mode:
+        return unchanged, changed, portable_objects
     return unchanged, changed
+
+
+def discard_generated_build(root):
+    target = root / 'out'
+    if target.resolve() != target or target.parent != root:
+        raise ValueError('Build directory must stay inside the checkout')
+    if target.exists():
+        attributes = getattr(os.lstat(target), 'st_file_attributes', 0)
+        if target.is_symlink() or attributes & 0x400:
+            raise ValueError('Build directory cannot be a reparse point')
+        shutil.rmtree(target)
+    target.mkdir()
+    if os.name == 'nt':
+        subprocess.run(['compact.exe', '/c', '/q', str(target)], check=True,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 def cache_key(root):
@@ -85,9 +111,18 @@ def main():
     elif args.command == 'snapshot':
         print('Recorded source fingerprints:', snapshot(root, args.manifest))
     else:
-        unchanged, changed = restore(root, args.manifest)
+        unchanged, changed, portable_objects = restore(root, args.manifest, with_mode=True)
         print('Unchanged source timestamps restored:', unchanged)
         print('Changed or new sources kept fresh:', changed)
+        if portable_objects:
+            flags = '/MP1 /Y-'
+            print('Reusing objects; cached machine-specific PCH will not be loaded.')
+        else:
+            discard_generated_build(root)
+            flags = '/MP1'
+            print('Header, generator or build inputs changed; using a clean build.')
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            output.write('flags=' + flags + '\n')
 
 
 if __name__ == '__main__':
