@@ -1,0 +1,54 @@
+name: Validate source tracking on Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source-tracking:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - name: Prepare the same source location as the build
+        run: |
+          mkdir %userprofile%\TBuild
+          mklink /d %GITHUB_WORKSPACE%\TBuild %userprofile%\TBuild
+          echo TBUILD=%GITHUB_WORKSPACE%\TBuild>>%GITHUB_ENV%
+      - uses: actions/checkout@v7
+        with:
+          path: filter
+          persist-credentials: false
+      - name: Read the validated upstream revision
+        id: upstream
+        shell: pwsh
+        run: |
+          $project = Get-Content -LiteralPath filter/project.json | ConvertFrom-Json
+          "ref=$($project.tested_base_commit)" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@v7
+        with:
+          repository: telegramdesktop/tdesktop
+          ref: ${{ steps.upstream.outputs.ref }}
+          submodules: recursive
+          path: TBuild/tdesktop
+          persist-credentials: false
+      - name: Apply the actual filter
+        working-directory: TBuild/tdesktop
+        run: |
+          git apply --check %GITHUB_WORKSPACE%\filter\patches\local-message-filter.patch
+          if errorlevel 1 exit /b 1
+          git apply %GITHUB_WORKSPACE%\filter\patches\local-message-filter.patch
+          if errorlevel 1 exit /b 1
+          git diff --check
+      - name: Exercise Windows resource and shutdown checks
+        run: python -m unittest discover -s filter\scripts -p "test_*.py"
+      - name: Snapshot and restore the full checkout with submodules
+        run: |
+          python filter\scripts\incremental_build.py snapshot "%TBUILD%\tdesktop" "%TBUILD%\tracking-check.json"
+          if errorlevel 1 exit /b 1
+          python filter\scripts\incremental_build.py restore "%TBUILD%\tdesktop" "%TBUILD%\tracking-check.json"
+          if errorlevel 1 exit /b 1
