@@ -67,6 +67,17 @@ jobs:
           Write-Host ('{0:N1} GB -> {1:N1} GB free' -f $before, ((Get-PSDrive C).Free / 1GB))
           exit 0
 
+      - name: Reserve virtual memory on remote machine
+        uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc
+        with:
+          minimum-size: 32GB
+          maximum-size: 32GB
+          disk-root: 'C:'
+
+      - name: Report remote memory
+        shell: pwsh
+        run: Get-CimInstance Win32_PageFileUsage | Select-Object Name, AllocatedBaseSize, CurrentUsage
+
       - name: Prepare directories
         run: |
           mkdir %userprofile%\TBuild\Libraries
@@ -173,7 +184,7 @@ jobs:
         run: |
           call configure.bat x64 -D TDESKTOP_API_TEST=ON -D CMAKE_CONFIGURATION_TYPES=Debug -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON -D DESKTOP_APP_ENABLE_LTO=OFF
           if errorlevel 1 exit /b 1
-          cmake --build ..\out --config Debug --target Telegram --parallel 2
+          cmake --build ..\out --config Debug --target Telegram --parallel 2 -- /p:PreferredToolArchitecture=x64 /p:CL_MPCount=2
           if errorlevel 1 exit /b 1
 
       - name: Compile personal Release
@@ -185,7 +196,7 @@ jobs:
         run: |
           call configure.bat x64 -D TDESKTOP_API_TEST=OFF -D TDESKTOP_API_ID=%TG_API_ID% -D TDESKTOP_API_HASH=%TG_API_HASH% -D CMAKE_CONFIGURATION_TYPES=Release -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON -D DESKTOP_APP_ENABLE_LTO=OFF
           if errorlevel 1 exit /b 1
-          cmake --build ..\out --config Release --target Telegram --parallel 2
+          cmake --build ..\out --config Release --target Telegram --parallel 2 -- /p:PreferredToolArchitecture=x64 /p:CL_MPCount=2
           if errorlevel 1 exit /b 1
 
       - name: Package personal application
