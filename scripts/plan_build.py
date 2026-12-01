@@ -44,6 +44,11 @@ with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as out:
         out.write(key+'='+value+'\n')
 with open(os.environ['GITHUB_STEP_SUMMARY'],'a',encoding='utf-8') as out:
     out.write('Upstream: '+tag+' (`'+upstream_sha+'`). Patch applies cleanly.\n\n')
-    out.write('Mode: '+('personal Release after Debug validation' if production else 'Debug compilation only; add your Telegram API secrets to build a usable personal Release')+'.\n')
+    mode = 'Debug compilation only; add your Telegram API secrets to build a usable personal Release'
+    if production:
+        mode = 'personal Release; full Debug is optional'
+        if os.environ.get('FULL_DEBUG') == 'true':
+            mode += ' and requested for this run'
+    out.write('Mode: ' + mode + '.\n')
     if not build:
         out.write('Windows build skipped: already released, or scheduled build lacks API credentials.\n')

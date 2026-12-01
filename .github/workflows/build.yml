@@ -8,6 +8,10 @@ on:
         default: 'v7.4.7'
         required: true
         type: string
+      full_debug:
+        description: 'Also run the slow full Debug validation'
+        default: false
+        type: boolean
   schedule:
     - cron: '23 7 * * *'
 
@@ -29,11 +33,14 @@ jobs:
       production: ${{ steps.plan.outputs.production }}
     steps:
       - uses: actions/checkout@v7
+      - name: Check incremental source tracking
+        run: python3 -m unittest discover -s scripts -p test_incremental_build.py
       - name: Select upstream and check patch
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_VERSION: ${{ inputs.version || 'latest' }}
+          FULL_DEBUG: ${{ inputs.full_debug && 'true' || 'false' }}
           TG_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TG_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: python3 scripts/plan_build.py
@@ -186,6 +193,8 @@ jobs:
           if errorlevel 1 exit /b 1
 
       - name: Compile Debug with test credentials
+        id: debug-build
+        if: inputs.full_debug || needs.prepare.outputs.production != 'true'
         working-directory: TBuild/tdesktop/Telegram
         env:
           _CL_: /MP1
@@ -196,7 +205,7 @@ jobs:
           if errorlevel 1 exit /b 1
 
       - name: Remove Debug build products before Release
-        if: needs.prepare.outputs.production == 'true'
+        if: needs.prepare.outputs.production == 'true' && steps.debug-build.outcome == 'success'
         working-directory: TBuild/tdesktop/Telegram
         run: cmake --build ..\out --config Debug --target clean
 
@@ -205,7 +214,31 @@ jobs:
         shell: pwsh
         run: Get-PSDrive C,D | Select-Object Name, Free, Used
 
+      - name: Identify compatible Release build cache
+        id: release-key
+        if: needs.prepare.outputs.production == 'true'
+        env:
+          TG_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TG_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: python filter\scripts\incremental_build.py key "%TBUILD%\tdesktop"
+
+      - name: Restore compiled Release objects
+        id: release-cache
+        if: needs.prepare.outputs.production == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ env.TBUILD }}\tdesktop\out
+            ${{ env.TBUILD }}\release-source-times.json
+          key: windows-x64-objects-v1-${{ env.CACHE_KEY }}-${{ steps.release-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: windows-x64-objects-v1-${{ env.CACHE_KEY }}-${{ steps.release-key.outputs.key }}-
+
+      - name: Preserve timestamps only for identical sources
+        if: needs.prepare.outputs.production == 'true' && steps.release-cache.outputs.cache-matched-key != ''
+        run: python filter\scripts\incremental_build.py restore "%TBUILD%\tdesktop" "%TBUILD%\release-source-times.json"
+
       - name: Compile personal Release
+        id: release-build
         if: needs.prepare.outputs.production == 'true'
         working-directory: TBuild/tdesktop/Telegram
         env:
@@ -213,10 +246,26 @@ jobs:
           TG_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TG_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: |
-          call configure.bat x64 -D TDESKTOP_API_TEST=OFF -D TDESKTOP_API_ID=%TG_API_ID% -D TDESKTOP_API_HASH=%TG_API_HASH% -D CMAKE_CONFIGURATION_TYPES=Release -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON -D DESKTOP_APP_ENABLE_LTO=OFF
+          call configure.bat x64 -D TDESKTOP_API_TEST=OFF -D TDESKTOP_API_ID=%TG_API_ID% -D TDESKTOP_API_HASH=%TG_API_HASH% -D CMAKE_CONFIGURATION_TYPES=Release -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON -D DESKTOP_APP_ENABLE_LTO=OFF
           if errorlevel 1 exit /b 1
           cmake --build ..\out --config Release --target Telegram --parallel 2 -- /p:PreferredToolArchitecture=x64 /p:CL_MPCount=2
           if errorlevel 1 exit /b 1
+
+      - name: Record sources for the next incremental build
+        id: release-snapshot
+        if: steps.release-build.outcome == 'success'
+        continue-on-error: true
+        run: python filter\scripts\incremental_build.py snapshot "%TBUILD%\tdesktop" "%TBUILD%\release-source-times.json"
+
+      - name: Save compiled Release objects
+        if: steps.release-snapshot.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ env.TBUILD }}\tdesktop\out
+            ${{ env.TBUILD }}\release-source-times.json
+          key: ${{ steps.release-cache.outputs.cache-primary-key }}
 
       - name: Package personal application
         if: needs.prepare.outputs.production == 'true'
@@ -254,9 +303,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
           UPSTREAM_TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD_COMMIT: ${{ github.sha }}
         run: |
           cd package
           zip -r ../TelegramLocal-Windows-x64.zip .
           cd ..
           sha256sum TelegramLocal-Windows-x64.zip > SHA256SUMS.txt
-          gh release create "$RELEASE_TAG" TelegramLocal-Windows-x64.zip SHA256SUMS.txt --title "Personal Telegram $UPSTREAM_TAG" --notes "Built from official upstream plus the local sender filter. See build-info.json and the included patch. Built-in official updates are disabled; download new personal builds from this private repository."
+          gh release create "$RELEASE_TAG" TelegramLocal-Windows-x64.zip SHA256SUMS.txt --target "$BUILD_COMMIT" --title "Personal Telegram $UPSTREAM_TAG" --notes "Built from official upstream plus the local sender filter. See build-info.json and the included patch. Built-in official updates are disabled; download new personal builds from this private repository."

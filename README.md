@@ -4,7 +4,7 @@ Private build project for Windows x64. The repository contains a small patch, no
 
 ## Current status
 
-Patch prepared against official Telegram Desktop v7.4.7. Local patch application checks pass. Compilation and runtime behavior still require remote validation; this project is not a verified application until those checks succeed.
+Patch prepared against official Telegram Desktop v7.4.7. Full Debug compilation and linking passed in run 46593797356. The personal Release and interactive runtime validation are still pending.
 
 ## Use
 
@@ -19,13 +19,19 @@ Limitations: unread counters retain Telegram's server counts; quoted text in oth
 1. Obtain your own `api_id` and `api_hash` at https://my.telegram.org/apps following https://core.telegram.org/api/obtaining_api_id. These are application credentials, not your Telegram login code. Do not paste them into issues, commits or chat.
 2. In this private repository, open **Settings → Secrets and variables → Actions → New repository secret**. Add `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`.
 3. Open **Actions → Build personal Telegram for Windows → Run workflow**. Use `v7.4.7` for the initial validated base or `latest` for the newest stable upstream.
-4. After a successful Debug and Release build, download the ZIP from this repository's private **Releases** page. Extract to a separate folder and run `Start-LocalTelegram.cmd`. Sign into Telegram yourself. Keep the `profile` folder when replacing application files.
+4. After a successful Release build, download the ZIP from this repository's private **Releases** page. Extract to a separate folder and run `Start-LocalTelegram.cmd`. Sign into Telegram yourself. Keep the `profile` folder when replacing application files. Enable **full_debug** only when you also need the slow full Debug validation.
 
 Without both API secrets, manual runs only compile Debug with Telegram's limited test credentials and do not publish a usable application. Scheduled runs skip Windows entirely until credentials exist. Commits do not automatically start another expensive Windows build.
 
 ## Updates and costs
 
 A daily small Linux job checks the newest stable upstream version and patch compatibility. It builds Windows only if that exact upstream version and patch combination has no existing Release. A patch conflict fails the job; it never silently drops the filter. Official in-app auto-updates are disabled so they cannot replace the custom client.
+
+Ordinary production updates compile Release only. The initial full Debug has already validated the filter; full Debug remains an explicit manual option. Every update still checks patch application, source tracking tests and the complete Release build dependency graph.
+
+The optimized workflow saves the Release build tree, including object files and compiler dependency tracking, in a separate remote cache. It hashes tracked source files and restores old timestamps only when their contents are identical, allowing MSBuild to reuse unaffected results after a fresh checkout. New or changed files stay fresh; changed headers can rebuild all their dependent files. Cache compatibility includes the dependency key, compiler, runner image, SDK, source location and application credentials (only an opaque digest is used as the key). A changed toolchain or evicted cache requires a cold build.
+
+The already-running initial build predates the object-cache steps. The first run of the optimized workflow must populate that cache; later runs can benefit from it. Warm-cache speed has not yet been measured. Larger upstream changes may still take hours; the final executable must be linked when its inputs change.
 
 The Windows machine needs substantial temporary storage and can take hours on a cold build. Those files and dependency caches stay at GitHub, not on your PC. GitHub Actions usage and cache storage for private repositories are subject to your account allowance and billing settings. Keep paid Actions spending disabled in your GitHub billing settings if you want a strict zero-cost limit. No paid runner is configured here.
 
