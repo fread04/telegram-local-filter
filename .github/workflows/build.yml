@@ -250,7 +250,7 @@ jobs:
           call configure.bat x64 -D TDESKTOP_API_TEST=OFF -D TDESKTOP_API_ID=%TG_API_ID% -D TDESKTOP_API_HASH=%TG_API_HASH% -D CMAKE_CONFIGURATION_TYPES=Release -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT= -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D DESKTOP_APP_DISABLE_CRASH_REPORTS=ON -D DESKTOP_APP_ENABLE_LTO=OFF
           if errorlevel 1 exit /b 1
           python %GITHUB_WORKSPACE%\filter\scripts\build_release.py "%TBUILD%\tdesktop" --minutes 150
-          if errorlevel 1 exit /b 1
+          exit /b %errorlevel%
 
       - name: Record sources for the next incremental build
         id: release-snapshot
