@@ -4,7 +4,7 @@ Public build project for Windows x64. The repository contains a small patch, not
 
 ## Current status
 
-Patch prepared against official Telegram Desktop v7.4.7. Full Debug compilation and linking passed in run 46593797356. The personal Release and interactive runtime validation are still pending.
+Patch prepared against official Telegram Desktop v7.4.7. Full Debug compilation and linking passed in run 46593797356. The personal Release compiled, linked and published successfully in run 46750269874 (build commit 817c35097041354c2776b947632a065f4b4474c7). Release compilation took 3h14m. The downloaded archive and executable SHA-256 checks passed, Windows x64 and version 7.4.7.0 were verified, and the packaged source patch matches this project. Interactive account/login and filtering validation are still pending.
 
 ## Use
 
@@ -33,7 +33,7 @@ The optimized workflow saves the Release build tree, including object files and 
 
 MSVC precompiled headers are machine-specific ([Microsoft documentation](https://learn.microsoft.com/en-us/cpp/build/creating-precompiled-header-files)). On a restored build, `/Y-` prevents loading a cached PCH while CMake's forced header includes remain active. Reuse is deliberately conservative: identical sources or edits limited to ordinary `.cpp`/`.cc`/`.c` files under `Telegram/SourceFiles` can reuse objects. Header, generator, asset or build-input changes discard the cached output tree. Upstream Telegram version changes may therefore still need a full Release build. This path still needs remote warm-cache validation.
 
-Previous private builds were stopped after the included-minute alert. No Release object cache has been confirmed saved. The next build must populate that cache before later runs can benefit from it. Warm-cache speed has not yet been measured. Larger upstream changes may still take hours; the final executable must be linked when its inputs change.
+Previous private builds were stopped after the included-minute alert. Run 46750269874 successfully saved a 1,997,990,797-byte compressed Release object cache. Restoring it on a subsequent machine and actual warm-build speed remain unverified. Warm-cache speed has not yet been measured. Larger upstream changes may still take hours; the final executable must be linked when its inputs change.
 
 Release compilation now has a 300-minute checkpoint and monitors available memory and disk. A checkpoint exits the compiler step with code 75, then snapshots source timestamps and saves partial objects. Rerunning the workflow can resume from that cache. The pagefile is placed on the remote D: drive, preserving C: space for build files. Cache saving is attempted after ordinary compiler failures too; an abrupt runner shutdown can still prevent it.
 
