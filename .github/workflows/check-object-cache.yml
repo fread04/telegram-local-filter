@@ -28,6 +28,14 @@ jobs:
             ${{ github.workspace }}\TBuild\release-source-times.json
           key: ${{ inputs.cache_key }}
           lookup-only: true
+      - name: Derive compatible prefix
+        id: compatible
+        shell: pwsh
+        env:
+          CACHE_KEY: ${{ inputs.cache_key }}
+        run: |
+          $prefix = $env:CACHE_KEY -replace '-[0-9]+-[0-9]+$', '-'
+          "prefix=$prefix" >> $env:GITHUB_OUTPUT
       - name: Prefix cache lookup
         id: prefix
         uses: actions/cache/restore@v6
@@ -36,7 +44,7 @@ jobs:
             ${{ github.workspace }}\TBuild\tdesktop\out
             ${{ github.workspace }}\TBuild\release-source-times.json
           key: diagnostic-missing-${{ github.run_id }}
-          restore-keys: ${{ inputs.cache_key }}
+          restore-keys: ${{ steps.compatible.outputs.prefix }}
           lookup-only: true
       - name: Report lookup results
         shell: pwsh
