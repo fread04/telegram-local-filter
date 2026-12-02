@@ -40,7 +40,9 @@ def checkpoint_reason(elapsed, budget, available_commit, disk_free, low_memory_t
         return 'virtual memory reserve'
     if min(disk_free) < 2 * GIB:
         return 'disk reserve'
-    if low_memory_ticks >= 5:
+    # The linker can legitimately page with low free RAM while tens of GiB
+    # of commit remain. Stop early only when that reserve is also shrinking.
+    if low_memory_ticks >= 5 and available_commit < 8 * GIB:
         return 'sustained physical memory pressure'
     return None
 

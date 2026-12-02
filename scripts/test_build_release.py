@@ -14,11 +14,14 @@ class ResourceGuardTest(unittest.TestCase):
             (9000, 9000, 10 * GIB, [10 * GIB], 0),
             (60, 9000, GIB, [10 * GIB], 0),
             (60, 9000, 10 * GIB, [10 * GIB, GIB], 0),
-            (60, 9000, 10 * GIB, [10 * GIB], 5),
+            (60, 9000, 6 * GIB, [10 * GIB], 5),
         ]
         for case in cases:
             with self.subTest(case=case):
                 self.assertIsNotNone(checkpoint_reason(*case))
+
+    def test_linker_can_page_with_a_large_commit_reserve(self):
+        self.assertIsNone(checkpoint_reason(580, 18000, 50 * GIB, [26 * GIB, 101 * GIB], 5))
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows memory API')
     def test_windows_memory_probe(self):
