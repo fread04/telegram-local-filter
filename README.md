@@ -8,11 +8,17 @@ Patch prepared against official Telegram Desktop v7.4.7. Full Debug compilation 
 
 ## Use
 
-Right-click a participant's message in a group and choose **Hide this person's messages in this group**. Old and new regular messages from this account are hidden locally. The group menu has **Restore hidden messages in this group**, which restores all participants hidden in that group. Rules are separate for each Telegram account and group, and persist in local app settings. Nothing is added to Telegram's block list.
+Right-click a participant's name or photo in a group and choose **Hide** or **Restore**. This preference is local, separate for each group and account, and never blocks the participant.
 
-The filter covers the main message list and topic/reply lists, excludes hidden messages from selection, suppresses their ordinary message notifications, and replaces preview content with "Hidden message". Existing notifications for the group are cleared when hiding a participant.
+Open the group menu → **Hidden members** to restore individual members or **Restore all**, and choose **Hide completely** (the existing default) or **Replace with a phrase**. Replacement bubbles show the author, time and a phrase instead of the original content, including media, quotes and forwarded headers. Albums have a replacement for each message.
 
-Limitations: unread counters retain Telegram's server counts; quoted text in other people's messages, reactions, global search rows, typing indicators and shared-media browsing are not fully filtered. This is a local display preference, not a privacy boundary. Group migration to a new group ID requires setting the rule again. The restore action restores all hidden senders in the group.
+**Shared phrases** edits one pool for all groups and accounts in this local profile. Use one phrase per line (up to 40 unique phrases, 240 characters each). Five initial phrases are included. A stable pseudorandom choice uses the account, group and message ID; editing the pool can change earlier replacements.
+
+Right-click a replacement → **Show original** to disclose only that message, including its media. **Hide again** closes it immediately. Disclosure is temporary, never stored, and resets when the whole message leaves the visible chat area or the chat is closed. Other ordinary message actions are omitted while a replacement is shown. Revealing one album message does not reveal the other parts.
+
+Existing v1 hidden-member rules are preserved. Notifications from hidden participants remain suppressed in both modes. Preview text uses the replacement phrase in phrase mode. Unread counters retain server counts; quotes in other people's messages, reactions, global search and shared media are not fully filtered. This remains a local presentation preference, not a privacy boundary.
+
+The v1 Release is verified and usable. The updated controls and phrase presentation require a new Release; runtime checks for mode changes, individual restore, media/albums and offscreen disclosure reset are pending until that build is available.
 
 ## First working build
 

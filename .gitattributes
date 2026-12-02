@@ -1,4 +1,4 @@
-*.patch -text
+*.patch -text -whitespace
 *.cmd text eol=crlf
 *.py text eol=lf
 *.yml text eol=lf

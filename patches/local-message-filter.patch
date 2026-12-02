@@ -1,26 +1,54 @@
 diff --git a/Telegram/Resources/langs/lang.strings b/Telegram/Resources/langs/lang.strings
-index c779f5c..b862e4a 100644
+index c779f5c..0796870 100644
 --- a/Telegram/Resources/langs/lang.strings
 +++ b/Telegram/Resources/langs/lang.strings
-@@ -5,6 +5,10 @@ the official desktop application for the Telegram messaging service.
+@@ -5,6 +5,22 @@ the official desktop application for the Telegram messaging service.
  For license and copyright information please follow this link:
  https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  */
-+"lng_local_filter_hide_sender" = "Hide this person's messages in this group";
-+"lng_local_filter_restore" = "Restore hidden messages in this group";
++"lng_local_filter_hide_sender" = "Hide";
++"lng_local_filter_restore" = "Restore";
++"lng_local_filter_members" = "Hidden members";
++"lng_local_filter_mode" = "Messages from hidden members";
++"lng_local_filter_hide_all" = "Hide completely";
++"lng_local_filter_replace" = "Replace with a phrase";
++"lng_local_filter_phrases" = "Shared phrases";
++"lng_local_filter_phrases_about" = "One phrase per line. Used for hidden members in every group. Changing this list may change earlier replacements.";
++"lng_local_filter_about" = "Only changes what you see in this group. Hidden members are not blocked. Right-click a replacement to show the original temporarily.";
++"lng_local_filter_empty" = "No hidden members. Right-click a member's name or photo in this group and choose Hide.";
++"lng_local_filter_restore_all" = "Restore all";
++"lng_local_filter_show_original" = "Show original";
++"lng_local_filter_hide_again" = "Hide again";
++"lng_local_filter_default_phrase" = "Я балбес\nЗдесь могло быть моё важное мнение.\nСообщение ушло на перекур.\nОчень важная мысль. Наверное.\nПечатаю, следовательно, существую.";
 +"lng_local_filter_hidden" = "Hidden message";
 +
  "lng_language_name" = "English";
  "lng_switch_to_this" = "Continue in English";
  
 diff --git a/Telegram/SourceFiles/data/data_session.cpp b/Telegram/SourceFiles/data/data_session.cpp
-index 99b83fa..20fda9c 100644
+index 99b83fa..606dec7 100644
 --- a/Telegram/SourceFiles/data/data_session.cpp
 +++ b/Telegram/SourceFiles/data/data_session.cpp
-@@ -2309,6 +2309,24 @@ rpl::producer<not_null<HistoryItem*>> Session::itemShowHighlightRequest() const
+@@ -71,6 +71,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "history/view/history_view_element.h"
+ #include "history/history.h"
+ #include "history/history_item.h"
++#include "history/history_item_helpers.h"
+ #include "history/history_item_components.h"
+ #include "history/history_streamed_drafts.h"
+ #include "inline_bots/inline_bot_layout_item.h"
+@@ -2309,6 +2310,33 @@ rpl::producer<not_null<HistoryItem*>> Session::itemShowHighlightRequest() const
  	return _itemShowHighlightRequest.events();
  }
  
++void Session::refreshAllLocalMessageFilters() {
++	auto histories = base::flat_set<not_null<History*>>();
++	for (const auto &[item, views] : _views) {
++		if (HasLocallyHiddenSenders(item->history())) histories.emplace(item->history());
++	}
++	for (const auto history : histories) refreshLocalMessageFilter(history);
++}
++
 +void Session::refreshLocalMessageFilter(not_null<History*> history) {
 +	auto items = std::vector<not_null<HistoryItem*>>();
 +	if (const auto messages = messagesList(history->peer->id)) {
@@ -30,6 +58,7 @@ index 99b83fa..20fda9c 100644
 +		}
 +	}
 +	for (const auto item : items) {
++		enumerateItemViews(item, [](not_null<ViewElement*> view) { view->clearLocalOriginalShown(); });
 +		notifyItemDataChange(item);
 +		requestItemViewRefresh(item);
 +		requestItemResize(item);
@@ -43,37 +72,108 @@ index 99b83fa..20fda9c 100644
  	if (const auto view = item->mainView()) {
  		notifyHistoryChangeDelayed(item->history());
 diff --git a/Telegram/SourceFiles/data/data_session.h b/Telegram/SourceFiles/data/data_session.h
-index 7e542ad..7ac050f 100644
+index 7e542ad..34733b5 100644
 --- a/Telegram/SourceFiles/data/data_session.h
 +++ b/Telegram/SourceFiles/data/data_session.h
-@@ -425,6 +425,7 @@ public:
+@@ -425,6 +425,8 @@ public:
  	[[nodiscard]] rpl::producer<ViewHeightAdjusted> viewHeightAdjusted() const;
  	void requestItemShowHighlight(not_null<HistoryItem*> item);
  	[[nodiscard]] rpl::producer<not_null<HistoryItem*>> itemShowHighlightRequest() const;
 +	void refreshLocalMessageFilter(not_null<History*> history);
++	void refreshAllLocalMessageFilters();
  	void requestItemViewRefresh(not_null<const HistoryItem*> item);
  	[[nodiscard]] rpl::producer<not_null<const HistoryItem*>> itemViewRefreshRequest() const;
  	void requestItemTextRefresh(not_null<HistoryItem*> item);
 diff --git a/Telegram/SourceFiles/history/history_inner_widget.cpp b/Telegram/SourceFiles/history/history_inner_widget.cpp
-index b72bdd1..a75136a 100644
+index b72bdd1..abb748b 100644
 --- a/Telegram/SourceFiles/history/history_inner_widget.cpp
 +++ b/Telegram/SourceFiles/history/history_inner_widget.cpp
-@@ -3048,6 +3048,13 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
+@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
+ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ */
+ #include "history/history_inner_widget.h"
++#include <array>
+ 
+ #include "api/api_attached_stickers.h"
+ #include "api/api_polls.h"
+@@ -2987,6 +2988,18 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
+ 		return;
+ 	}
+ 	_menu = base::make_unique_q<Ui::PopupMenu>(this, st::popupMenuWithIcons);
++	if (!linkUserpicPeerId && _dragStateItem) {
++		const auto view = viewByItem(_dragStateItem);
++		if (view && view->localReplacementShown()) {
++			const auto weak = base::make_weak(view);
++			_menu->addAction(tr::lng_local_filter_show_original(tr::now), [=] {
++				if (const auto strong = weak.get()) strong->setLocalOriginalShown(true);
++			}, &st::menuIconInfo);
++			_menu->popup(e->globalPos());
++			e->accept();
++			return;
++		}
++	}
+ 	if (linkUserpicPeerId) {
+ 		_widget->fillSenderUserpicMenu(
+ 			_menu.get(),
+@@ -3048,6 +3061,15 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
  			|| isUponSelected == -2) {
  			return;
  		}
-+		if (CanLocallyHideSender(item)) {
-+			const auto history = item->history();
-+			const auto sender = item->from()->id;
-+			_menu->addAction(tr::lng_local_filter_hide_sender(tr::now), [=] {
-+				HideSenderLocally(history, sender);
-+			}, &st::menuIconBlock);
++		if (IsLocallyHiddenMessage(item) && LocalFilterUsesPhrases(item->history())) {
++			const auto view = viewByItem(item);
++			const auto weak = base::make_weak(view);
++			const auto shown = view && view->localOriginalShown();
++			_menu->addAction(shown ? tr::lng_local_filter_hide_again(tr::now) : tr::lng_local_filter_show_original(tr::now), [=] {
++				if (const auto strong = weak.get()) strong->setLocalOriginalShown(!shown);
++			}, &st::menuIconInfo);
++			if (!shown) return;
 +		}
  		const auto itemId = item->fullId();
  		const auto repliesCount = item->repliesCount();
  		const auto withReplies = (repliesCount > 0);
+@@ -4665,6 +4687,20 @@ void HistoryInner::visibleAreaUpdated(int top, int bottom) {
+ 		return;
+ 	}
+ 
++	auto disclosed = std::vector<base::weak_ptr<Element>>();
++	for (const auto history : std::array<History*, 2>{ _history.get(), _migrated }) {
++		if (!history) continue;
++		if (const auto messages = history->owner().messagesList(history->peer->id)) {
++			for (const auto &[id, item] : *messages) {
++				if (const auto view = item->mainView(); view && view->localOriginalShown()) {
++					const auto y = itemTop(view);
++					if (y < 0 || y + view->height() <= top || y >= bottom) disclosed.push_back(base::make_weak(view));
++				}
++			}
++		}
++	}
++	for (const auto &weak : disclosed) if (const auto view = weak.get()) view->setLocalOriginalShown(false);
++
+ 	if (bottom >= _historyMarginTop + historyHeight() + _historyMarginBottom) {
+ 		_history->forgetScrollState();
+ 		if (_migrated) {
+@@ -4982,6 +5018,19 @@ void HistoryInner::setupThanosEffect() {
+ }
+ 
+ HistoryInner::~HistoryInner() {
++	auto disclosed = std::vector<base::weak_ptr<Element>>();
++	for (const auto history : std::array<History*, 2>{ _history.get(), _migrated }) {
++		if (!history) continue;
++		if (const auto messages = history->owner().messagesList(history->peer->id)) {
++			for (const auto &[id, item] : *messages) {
++				if (const auto view = item->mainView(); view && view->localOriginalShown()) {
++					disclosed.push_back(base::make_weak(view));
++				}
++			}
++		}
++	}
++	for (const auto &weak : disclosed) if (const auto view = weak.get()) view->setLocalOriginalShown(false);
++
+ 	if (_overlayHost) {
+ 		_overlayHost->hide();
+ 	}
 diff --git a/Telegram/SourceFiles/history/history_item.cpp b/Telegram/SourceFiles/history/history_item.cpp
-index e595c9b..bcffc7e 100644
+index e595c9b..fbca6d5 100644
 --- a/Telegram/SourceFiles/history/history_item.cpp
 +++ b/Telegram/SourceFiles/history/history_item.cpp
 @@ -2352,6 +2352,9 @@ bool HistoryItem::canLookupMessageAuthor() const {
@@ -101,7 +201,7 @@ index e595c9b..bcffc7e 100644
  TextWithEntities HistoryItem::notificationText(
  		NotificationTextOptions options) const {
 +	if (IsLocallyHiddenMessage(this)) {
-+		return tr::marked(tr::lng_local_filter_hidden(tr::now));
++		return tr::marked(LocalFilterUsesPhrases(history()) ? LocalReplacementPhrase(this) : tr::lng_local_filter_hidden(tr::now));
 +	}
  	auto result = [&] {
  		if (_media && !isService()) {
@@ -111,13 +211,13 @@ index e595c9b..bcffc7e 100644
  
  ItemPreview HistoryItem::toPreview(ToPreviewOptions options) const {
 +	if (IsLocallyHiddenMessage(this)) {
-+		return { .text = tr::marked(tr::lng_local_filter_hidden(tr::now)) };
++		return { .text = tr::marked(LocalFilterUsesPhrases(history()) ? LocalReplacementPhrase(this) : tr::lng_local_filter_hidden(tr::now)) };
 +	}
  	if (isService()) {
  		const_cast<HistoryItem*>(this)->resolveDependent();
  
 diff --git a/Telegram/SourceFiles/history/history_item_helpers.cpp b/Telegram/SourceFiles/history/history_item_helpers.cpp
-index 8b2ec03..75a07dd 100644
+index 8b2ec03..5aefa2c 100644
 --- a/Telegram/SourceFiles/history/history_item_helpers.cpp
 +++ b/Telegram/SourceFiles/history/history_item_helpers.cpp
 @@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
@@ -136,7 +236,7 @@ index 8b2ec03..75a07dd 100644
  #include "window/window_controller.h"
  #include "window/window_session_controller.h"
  
-@@ -76,8 +78,60 @@ bool PeerCallKnown(not_null<PeerData*> peer) {
+@@ -76,8 +78,123 @@ bool PeerCallKnown(not_null<PeerData*> peer) {
  	return true;
  }
  
@@ -165,6 +265,69 @@ index 8b2ec03..75a07dd 100644
 +		LocalHiddenSendersKey(item->history()));
 +	return hidden.split(',').contains(
 +		QByteArray::number(SerializePeerId(item->from()->id)));
++}
++
++std::vector<PeerId> LocallyHiddenSenders(not_null<History*> history) {
++	auto result = std::vector<PeerId>();
++	const auto bytes = Core::App().settings().readPref<QByteArray>(LocalHiddenSendersKey(history));
++	for (const auto &part : bytes.split(',')) {
++		bool ok = false;
++		const auto value = part.toULongLong(&ok);
++		if (ok && value) result.push_back(DeserializePeerId(value));
++	}
++	return result;
++}
++
++bool IsLocallyHiddenSender(not_null<History*> history, PeerId sender) {
++	const auto list = LocallyHiddenSenders(history);
++	return ranges::contains(list, sender);
++}
++
++void RestoreSenderLocally(not_null<History*> history, PeerId sender) {
++	auto parts = Core::App().settings().readPref<QByteArray>(LocalHiddenSendersKey(history)).split(',');
++	parts.removeAll(QByteArray::number(SerializePeerId(sender)));
++	Core::App().settings().writePref<QByteArray>(LocalHiddenSendersKey(history), parts.join(','));
++	history->owner().refreshLocalMessageFilter(history);
++}
++
++bool LocalFilterUsesPhrases(not_null<History*> history) {
++	return Core::App().settings().readPref<QByteArray>(LocalHiddenSendersKey(history) + "/phrases") == "1";
++}
++
++void SetLocalFilterUsesPhrases(not_null<History*> history, bool enabled) {
++	Core::App().settings().writePref<QByteArray>(LocalHiddenSendersKey(history) + "/phrases", enabled ? QByteArray("1") : QByteArray("0"));
++	history->owner().refreshLocalMessageFilter(history);
++}
++
++QString LocalFilterPhrases() {
++	const auto text = QString::fromUtf8(Core::App().settings().readPref<QByteArray>("local-filter-shared-phrases"));
++	return text.isEmpty() ? tr::lng_local_filter_default_phrase(tr::now) : text;
++}
++
++void SetLocalFilterPhrases(const QString &text) {
++	auto lines = QStringList();
++	for (const auto &line : text.left(8192).split('\n')) {
++		const auto phrase = line.trimmed().left(240);
++		if (!phrase.isEmpty() && !lines.contains(phrase)) lines.push_back(phrase);
++		if (lines.size() == 40) break;
++	}
++	Core::App().settings().writePref<QByteArray>("local-filter-shared-phrases", lines.join('\n').toUtf8());
++	for (const auto &[index, account] : Core::App().domain().accounts()) {
++		if (const auto session = account->maybeSession()) session->data().refreshAllLocalMessageFilters();
++	}
++}
++
++QString LocalReplacementPhrase(not_null<const HistoryItem*> item) {
++	const auto phrases = LocalFilterPhrases().split('\n', Qt::SkipEmptyParts);
++	if (phrases.isEmpty()) return tr::lng_local_filter_default_phrase(tr::now);
++	// SplitMix64 gives a stable, well-distributed choice without a per-message database.
++	auto value = uint64(item->id.bare) ^ SerializePeerId(item->history()->peer->id)
++		^ (uint64(item->history()->session().uniqueId()) << 1);
++	value += 0x9e3779b97f4a7c15ULL;
++	value = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9ULL;
++	value = (value ^ (value >> 27)) * 0x94d049bb133111ebULL;
++	value ^= value >> 31;
++	return phrases[int(value % uint64(phrases.size()))];
 +}
 +
 +bool HasLocallyHiddenSenders(not_null<History*> history) {
@@ -198,10 +361,10 @@ index 8b2ec03..75a07dd 100644
  		not_null<History*> history,
  		const SendingErrorRequest &request) {
 diff --git a/Telegram/SourceFiles/history/history_item_helpers.h b/Telegram/SourceFiles/history/history_item_helpers.h
-index d8a6f75..22b214e 100644
+index d8a6f75..d061228 100644
 --- a/Telegram/SourceFiles/history/history_item_helpers.h
 +++ b/Telegram/SourceFiles/history/history_item_helpers.h
-@@ -10,6 +10,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+@@ -10,6 +10,21 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
  #include "base/object_ptr.h"
  
  class History;
@@ -212,45 +375,275 @@ index d8a6f75..22b214e 100644
 +[[nodiscard]] bool HasLocallyHiddenSenders(not_null<History*> history);
 +void HideSenderLocally(not_null<History*> history, PeerId sender);
 +void RestoreLocallyHiddenSenders(not_null<History*> history);
++[[nodiscard]] std::vector<PeerId> LocallyHiddenSenders(not_null<History*> history);
++[[nodiscard]] bool IsLocallyHiddenSender(not_null<History*> history, PeerId sender);
++void RestoreSenderLocally(not_null<History*> history, PeerId sender);
++[[nodiscard]] bool LocalFilterUsesPhrases(not_null<History*> history);
++void SetLocalFilterUsesPhrases(not_null<History*> history, bool enabled);
++[[nodiscard]] QString LocalFilterPhrases();
++void SetLocalFilterPhrases(const QString &text);
++[[nodiscard]] QString LocalReplacementPhrase(not_null<const HistoryItem*> item);
  
  namespace style {
  struct FlatLabel;
 diff --git a/Telegram/SourceFiles/history/view/history_view_context_menu.cpp b/Telegram/SourceFiles/history/view/history_view_context_menu.cpp
-index 3c72913..64f58aa 100644
+index 3c72913..49d76a2 100644
 --- a/Telegram/SourceFiles/history/view/history_view_context_menu.cpp
 +++ b/Telegram/SourceFiles/history/view/history_view_context_menu.cpp
-@@ -1788,6 +1788,13 @@ void FillContextMenuItems(
+@@ -1788,6 +1788,14 @@ void FillContextMenuItems(
  	const auto hasWhoReactedItem = item
  		&& Api::WhoReactedExists(item, Api::WhoReactedList::All);
  
-+	if (item && CanLocallyHideSender(item)) {
-+		const auto history = item->history();
-+		const auto sender = item->from()->id;
-+		result->addAction(tr::lng_local_filter_hide_sender(tr::now), [=] {
-+			HideSenderLocally(history, sender);
-+		}, &st::menuIconBlock);
++	if (item && view && IsLocallyHiddenMessage(item) && LocalFilterUsesPhrases(item->history())) {
++		const auto shown = view->localOriginalShown();
++		const auto weak = base::make_weak(view);
++		result->addAction(shown ? tr::lng_local_filter_hide_again(tr::now) : tr::lng_local_filter_show_original(tr::now), [=] {
++			if (const auto strong = weak.get()) strong->setLocalOriginalShown(!shown);
++		}, &st::menuIconInfo);
++		if (!shown) return;
 +	}
  	AddReplyToMessageAction(result, request, list);
  	if (item) {
  		const auto media = item->media();
 diff --git a/Telegram/SourceFiles/history/view/history_view_element.cpp b/Telegram/SourceFiles/history/view/history_view_element.cpp
-index db01849..78a1775 100644
+index db01849..f5e056e 100644
 --- a/Telegram/SourceFiles/history/view/history_view_element.cpp
 +++ b/Telegram/SourceFiles/history/view/history_view_element.cpp
-@@ -1639,7 +1639,7 @@ bool Element::isHiddenByGroup() const {
+@@ -1259,6 +1259,8 @@ Element::Element(
+ 		: Flag())
+ 	| (countIsTopicRootReply() ? Flag::TopicRootReply : Flag()))
+ , _context(delegate->elementContext()) {
++	_localOriginalShown = replacing && replacing->_localOriginalShown
++		&& IsLocallyHiddenMessage(data) && LocalFilterUsesPhrases(history());
+ 	history()->owner().registerItemView(this);
+ 	if (data->isTtlCoveredMedia()) {
+ 		AddComponents(TtlPaintState::Bit());
+@@ -1639,7 +1641,18 @@ bool Element::isHiddenByGroup() const {
  }
  
  bool Element::isHidden() const {
 -	return isHiddenByGroup();
-+	return isHiddenByGroup() || IsLocallyHiddenMessage(data());
++	return (IsLocallyHiddenMessage(data()) && !LocalFilterUsesPhrases(history()))
++		|| ((!IsLocallyHiddenMessage(data()) || _localOriginalShown) && isHiddenByGroup());
++}
++
++bool Element::localReplacementShown() const {
++	return IsLocallyHiddenMessage(data()) && LocalFilterUsesPhrases(history()) && !_localOriginalShown;
++}
++
++void Element::setLocalOriginalShown(bool shown) {
++	if (_localOriginalShown == shown) return;
++	_localOriginalShown = shown;
++	history()->owner().requestItemViewRefresh(data());
  }
  
  void Element::overrideMedia(std::unique_ptr<Media> media) {
+@@ -1724,11 +1737,20 @@ void Element::refreshMedia(Element *replacing) {
+ 	_flags &= ~Flag::HiddenByGroup;
+ 
+ 	const auto item = data();
++	if (IsLocallyHiddenMessage(item) && !_localOriginalShown) {
++		_media = nullptr;
++		return;
++	}
+ 	if (!item->computeUnavailableReason().isEmpty()) {
+ 		_media = nullptr;
+ 		return;
+ 	}
+ 	if (const auto media = item->media()) {
++		if (_localOriginalShown && IsLocallyHiddenMessage(item)) {
++			// A temporary disclosure belongs to this one message, not its whole album.
++			_media = media->createView(this, replacing);
++			return;
++		}
+ 		if (media->canBeGrouped()) {
+ 			if (const auto group = history()->owner().groups().find(item)) {
+ 				if (group->items.front() != item) {
+diff --git a/Telegram/SourceFiles/history/view/history_view_element.h b/Telegram/SourceFiles/history/view/history_view_element.h
+index ee83c7e..1262c94 100644
+--- a/Telegram/SourceFiles/history/view/history_view_element.h
++++ b/Telegram/SourceFiles/history/view/history_view_element.h
+@@ -517,6 +517,10 @@ public:
+ 
+ 	[[nodiscard]] bool isHiddenByGroup() const;
+ 	[[nodiscard]] virtual bool isHidden() const;
++	[[nodiscard]] bool localOriginalShown() const { return _localOriginalShown; }
++	[[nodiscard]] bool localReplacementShown() const;
++	void setLocalOriginalShown(bool shown);
++	void clearLocalOriginalShown() { _localOriginalShown = false; }
+ 
+ 	[[nodiscard]] bool isIsolatedEmoji() const {
+ 		return (_flags & Flag::SpecialOnlyEmoji)
+@@ -879,6 +883,7 @@ private:
+ 	int _indexInBlock = -1;
+ 
+ 	mutable Flags _flags = Flag(0);
++	bool _localOriginalShown = false;
+ 	Context _context = Context();
+ 
+ };
+diff --git a/Telegram/SourceFiles/history/view/history_view_list_widget.cpp b/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
+index c0a62c0..2adb0d8 100644
+--- a/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
++++ b/Telegram/SourceFiles/history/view/history_view_list_widget.cpp
+@@ -1728,6 +1728,12 @@ void ListWidget::visibleTopBottomUpdated(
+ 	markReadMetricsStale();
+ 	registerReadMetricsActivity();
+ 
++	auto disclosed = std::vector<base::weak_ptr<Element>>();
++	for (const auto view : _items) {
++		if (view->localOriginalShown() && !elementIntersectsRange(view, visibleTop, visibleBottom)) disclosed.push_back(base::make_weak(view));
++	}
++	for (const auto &weak : disclosed) if (const auto view = weak.get()) view->setLocalOriginalShown(false);
++
+ 	// Unload userpics.
+ 	if (_userpics.size() > kClearUserpicsAfter) {
+ 		_userpicsCache = std::move(_userpics);
+diff --git a/Telegram/SourceFiles/history/view/history_view_message.cpp b/Telegram/SourceFiles/history/view/history_view_message.cpp
+index 04348b3..663e8bd 100644
+--- a/Telegram/SourceFiles/history/view/history_view_message.cpp
++++ b/Telegram/SourceFiles/history/view/history_view_message.cpp
+@@ -85,6 +85,19 @@ base::options::toggle UnlimitedMessageWidth({
+ 	.restartRequired = true,
+ });
+ 
++Ui::Text::String ReplacementText(not_null<const HistoryItem*> item) {
++	auto result = Ui::Text::String(st::msgMinWidth);
++	result.setText(st::messageTextStyle, LocalReplacementPhrase(item));
++	return result;
++}
++
++QSize ReplacementSize(not_null<const HistoryItem*> item, int outerWidth) {
++	const auto w = std::max(1, std::min(st::msgMaxWidth, outerWidth - 2 * st::msgMargin.left() - st::msgPhotoSkip));
++	const auto inner = std::max(1, w - st::msgPadding.left() - st::msgPadding.right());
++	return { w, st::msgPadding.top() + st::semiboldFont->height + st::msgPadding.top()
++		+ ReplacementText(item).countHeight(inner) + st::msgDateFont->height + st::msgPadding.bottom() };
++}
++
+ constexpr auto kPlayStatusLimit = 2;
+ constexpr auto kMaxWidth = (1 << 16) - 1;
+ constexpr auto kMaxNiceToReadLines = 6;
+@@ -1397,6 +1410,9 @@ QRect Message::effectIconGeometry() const {
+ }
+ 
+ QSize Message::performCountOptimalSize() {
++	if (localReplacementShown()) {
++		return { st::msgMaxWidth, ReplacementSize(data(), st::msgMaxWidth).height() + marginTop() + marginBottom() };
++	}
+ 	const auto item = data();
+ 
+ 	const auto replyData = item->Get<HistoryMessageReply>();
+@@ -1809,6 +1825,37 @@ int Message::marginBottom() const {
+ }
+ 
+ void Message::draw(Painter &p, const PaintContext &context) const {
++	if (localReplacementShown()) {
++		const auto size = ReplacementSize(data(), width());
++		if (const auto bar = Get<UnreadBar>()) {
++			const auto above = Get<DateBadge>() ? Get<DateBadge>()->height() : 0;
++			p.save();
++			p.translate(0, above);
++			bar->paint(p, context, 0, width(), delegate()->elementChatMode());
++			p.restore();
++		}
++		const auto rect = QRect(QPoint(st::msgMargin.left() + st::msgPhotoSkip, marginTop()), size);
++		const auto inner = rect.marginsRemoved(st::msgPadding);
++		const auto stm = context.messageStyle();
++		p.save();
++		p.setRenderHint(QPainter::Antialiasing);
++		p.setPen(Qt::NoPen);
++		p.setBrush(stm->msgBg);
++		p.drawRoundedRect(rect, st::msgPadding.left(), st::msgPadding.left());
++		p.setFont(st::semiboldFont);
++		p.setPen(stm->msgReplyBarColor);
++		p.drawTextLeft(inner.x(), inner.y(), width(), st::semiboldFont->elided(data()->from()->name(), inner.width()));
++		const auto y = inner.y() + st::semiboldFont->height + st::msgPadding.top();
++		p.setFont(st::msgFont);
++		p.setPen(stm->historyTextFg);
++		auto replacement = ReplacementText(data());
++		replacement.draw(p, { .position = QPoint(inner.x(), y), .availableWidth = inner.width(), .palette = &stm->textPalette });
++		p.setFont(st::msgDateFont);
++		p.setPen(stm->msgDateFg);
++		p.drawTextLeft(inner.x(), rect.bottom() - st::msgPadding.bottom() - st::msgDateFont->height, width(), dateTime().time().toString(u"HH:mm"_q));
++		p.restore();
++		return;
++	}
+ 	auto g = countGeometry();
+ 	if (g.width() < 1) {
+ 		return;
+@@ -3316,6 +3363,9 @@ void Message::paintRichText(
+ }
+ 
+ PointState Message::pointState(QPoint point) const {
++	if (localReplacementShown()) {
++		return QRect(QPoint(st::msgMargin.left() + st::msgPhotoSkip, marginTop()), ReplacementSize(data(), width())).contains(point) ? PointState::Inside : PointState::Outside;
++	}
+ 	auto g = countGeometry();
+ 	if (g.width() < 1 || isHidden()) {
+ 		return PointState::Outside;
+@@ -3980,6 +4030,13 @@ bool Message::hasFromPhoto() const {
+ TextState Message::textState(
+ 		QPoint point,
+ 		StateRequest request) const {
++	if (localReplacementShown()) {
++		auto result = TextState(data());
++		if (point.y() >= marginTop() && point.y() < marginTop() + st::msgPadding.top() + st::semiboldFont->height) {
++			result.link = data()->from()->openLink();
++		}
++		return result;
++	}
+ 	_fromLinkRipplePointSet = 0;
+ 
+ 	const auto item = data();
+@@ -5031,6 +5088,7 @@ MessageSelection Message::selectionFromStates(
+ }
+ 
+ TextForMimeData Message::selectedText(TextSelection selection) const {
++	if (localReplacementShown()) return {};
+ 	const auto media = this->media();
+ 	auto logEntryOriginalResult = TextForMimeData();
+ 	auto factcheckResult = TextForMimeData();
+@@ -6518,6 +6576,7 @@ TextSelection Message::unskipTextSelection(TextSelection selection) const {
+ }
+ 
+ QRect Message::innerGeometry() const {
++	if (localReplacementShown()) return countGeometry();
+ 	auto result = countGeometry();
+ 	if (!hasOutLayout()) {
+ 		const auto w = std::max(
+@@ -6571,6 +6630,9 @@ bool Message::isCommentsRootView() const {
+ }
+ 
+ QRect Message::countGeometry() const {
++	if (localReplacementShown()) {
++		return QRect(QPoint(st::msgMargin.left() + st::msgPhotoSkip, marginTop()), ReplacementSize(data(), width()));
++	}
+ 	const auto item = data();
+ 	const auto centeredView = item->isFakeAboutView()
+ 		|| isCommentsRootView();
+@@ -7311,6 +7373,9 @@ int Message::visibleMediaTextLength() const {
+ }
+ 
+ QSize Message::performCountCurrentSize(int newWidth) {
++	if (localReplacementShown()) {
++		return { newWidth, ReplacementSize(data(), newWidth).height() + marginTop() + marginBottom() };
++	}
+ 	const auto newHeight = resizeContentGetHeight(newWidth);
+ 
+ 	return { newWidth, newHeight };
 diff --git a/Telegram/SourceFiles/window/window_peer_menu.cpp b/Telegram/SourceFiles/window/window_peer_menu.cpp
-index 4f7aa77..058cc5a 100644
+index 4f7aa77..df8b8d5 100644
 --- a/Telegram/SourceFiles/window/window_peer_menu.cpp
 +++ b/Telegram/SourceFiles/window/window_peer_menu.cpp
-@@ -326,6 +326,7 @@ private:
+@@ -139,6 +139,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+ #include "styles/style_menu_icons.h"
+ #include "styles/style_premium.h"
+ #include "styles/style_share_box.h"
++#include "styles/style_settings.h"
+ #include "styles/style_wallet.h"
+ #include "styles/style_window.h" // st::windowMinWidth
+ 
+@@ -326,6 +327,7 @@ private:
  	void addTopicLink();
  	void addManageTopic();
  	void addManageChat();
@@ -258,24 +651,71 @@ index 4f7aa77..058cc5a 100644
  	void addCreatePoll();
  	void addCreateTodoList();
  	void addThemeEdit();
-@@ -1308,6 +1309,16 @@ void Filler::addManageTopic() {
+@@ -1308,6 +1310,63 @@ void Filler::addManageTopic() {
  	}, &st::menuIconEdit);
  }
  
++void LocalFilterBox(not_null<Ui::GenericBox*> box, not_null<History*> history) {
++	box->setTitle(tr::lng_local_filter_members());
++	box->setWidth(st::boxWideWidth);
++	const auto content = box->verticalLayout();
++	Ui::AddSubsectionTitle(content, tr::lng_local_filter_mode());
++	const auto group = std::make_shared<Ui::RadiobuttonGroup>(LocalFilterUsesPhrases(history) ? 1 : 0);
++	for (const auto value : { 0, 1 }) {
++		box->addRow(object_ptr<Ui::Radiobutton>(box, group, value,
++			value ? tr::lng_local_filter_replace(tr::now) : tr::lng_local_filter_hide_all(tr::now),
++			st::defaultBoxCheckbox), st::boxRowPadding);
++	}
++	group->setChangedCallback([=](int value) { SetLocalFilterUsesPhrases(history, value == 1); });
++	Settings::AddButtonWithIcon(content, tr::lng_local_filter_phrases(), st::settingsButton, { &st::menuIconEdit })->addClickHandler([=] {
++		box->getDelegate()->show(Box([=](not_null<Ui::GenericBox*> editor) {
++			editor->setTitle(tr::lng_local_filter_phrases());
++			editor->setWidth(st::boxWideWidth);
++			editor->addRow(object_ptr<Ui::FlatLabel>(editor, tr::lng_local_filter_phrases_about(), st::boxLabel), st::boxRowPadding);
++			const auto field = editor->addRow(object_ptr<Ui::InputField>(editor, st::defaultInputField,
++				Ui::InputField::Mode::MultiLine, rpl::single(QString()), LocalFilterPhrases()), st::boxRowPadding);
++			field->setMaxLength(8192);
++			editor->setFocusCallback([=] { field->setFocusFast(); });
++			editor->addButton(tr::lng_settings_save(), [=] {
++				SetLocalFilterPhrases(field->getLastText());
++				editor->closeBox();
++			});
++			editor->addButton(tr::lng_cancel(), [=] { editor->closeBox(); });
++		}), Ui::LayerOption::KeepOther);
++	});
++	Ui::AddSkip(content);
++	Ui::AddDivider(content);
++	Ui::AddSkip(content);
++	const auto senders = LocallyHiddenSenders(history);
++	if (senders.empty()) {
++		box->addRow(object_ptr<Ui::FlatLabel>(box, tr::lng_local_filter_empty(), st::boxLabel), st::boxRowPadding);
++	} else {
++		for (const auto sender : senders) {
++			const auto peer = history->owner().peer(sender);
++			const auto name = peer->name().isEmpty() ? QString::number(SerializePeerId(sender)) : peer->name();
++			const auto row = Settings::AddButtonWithLabel(content, rpl::single(name), tr::lng_local_filter_restore(), st::settingsButton, { &st::menuIconUnblock });
++			row->addClickHandler([=] { RestoreSenderLocally(history, sender); row->setDisabled(true); });
++		}
++		box->addButton(tr::lng_local_filter_restore_all(), [=] { RestoreLocallyHiddenSenders(history); box->closeBox(); });
++	}
++	Ui::AddSkip(content);
++	box->addRow(object_ptr<Ui::FlatLabel>(box, tr::lng_local_filter_about(), st::boxLabel), st::boxRowPadding);
++	box->addButton(tr::lng_close(), [=] { box->closeBox(); });
++}
++
 +void Filler::addRestoreLocalMessages() {
 +	const auto history = _peer->owner().history(_peer);
-+	if (!HasLocallyHiddenSenders(history)) {
-+		return;
-+	}
-+	_addAction(tr::lng_local_filter_restore(tr::now), [=] {
-+		RestoreLocallyHiddenSenders(history);
-+	}, &st::menuIconUnblock);
++	if (!_peer->isChat() && !_peer->isMegagroup()) return;
++	const auto controller = _controller;
++	_addAction(tr::lng_local_filter_members(tr::now), [=] {
++		controller->show(Box(LocalFilterBox, history));
++	}, &st::menuIconBlock);
 +}
 +
  void Filler::addManageChat() {
  	if (!EditPeerInfoBox::Available(_peer)) {
  		return;
-@@ -1897,6 +1908,7 @@ void Filler::fillChatsListActions() {
+@@ -1897,6 +1956,7 @@ void Filler::fillChatsListActions() {
  	if (all.size() > kTopicsSearchMinCount) {
  		addSearchTopics();
  	}
@@ -283,7 +723,7 @@ index 4f7aa77..058cc5a 100644
  	addManageChat();
  	addNewMembers();
  	addBoostChat();
-@@ -1969,6 +1981,7 @@ void Filler::fillHistoryActions() {
+@@ -1969,6 +2029,7 @@ void Filler::fillHistoryActions() {
  	addCreateTopic();
  	addInfo();
  	addViewAsTopics();
@@ -291,7 +731,7 @@ index 4f7aa77..058cc5a 100644
  	addManageChat();
  	addPostStory();
  	addStoryDrafts();
-@@ -2003,6 +2016,7 @@ void Filler::fillProfileActions() {
+@@ -2003,6 +2064,7 @@ void Filler::fillProfileActions() {
  	addPostStory();
  	addStoryDrafts();
  	addStoryArchive();
@@ -299,7 +739,7 @@ index 4f7aa77..058cc5a 100644
  	addManageChat();
  	addSetPersonalChannel();
  	addTopicLink();
-@@ -2022,6 +2036,7 @@ void Filler::fillProfileActions() {
+@@ -2022,6 +2084,7 @@ void Filler::fillProfileActions() {
  }
  
  void Filler::fillRepliesActions() {
@@ -307,3 +747,18 @@ index 4f7aa77..058cc5a 100644
  	if (_topic) {
  		addInfo();
  		addManageTopic();
+@@ -4477,6 +4540,14 @@ void FillSenderUserpicMenu(
+ 		Ui::InputField *fieldForMention,
+ 		Dialogs::Key searchInEntry,
+ 		const PeerMenuCallback &addAction) {
++	if (groupPeer && (groupPeer->isChat() || groupPeer->isMegagroup()) && peer->isUser() && !peer->isSelf()) {
++		const auto history = groupPeer->owner().history(groupPeer);
++		const auto hidden = IsLocallyHiddenSender(history, peer->id);
++		addAction(hidden ? tr::lng_local_filter_restore(tr::now) : tr::lng_local_filter_hide_sender(tr::now), [=] {
++			if (hidden) RestoreSenderLocally(history, peer->id);
++			else HideSenderLocally(history, peer->id);
++		}, hidden ? &st::menuIconUnblock : &st::menuIconBlock);
++	}
+ 	const auto group = (peer->isChat() || peer->isMegagroup());
+ 	const auto channel = peer->isChannel();
+ 	const auto viewProfileText = group
