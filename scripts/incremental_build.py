@@ -10,6 +10,24 @@ from pathlib import Path
 SCHEMA = 2
 
 
+def select_existing_cache(caches, prefix, ref):
+    candidates = [entry for entry in caches
+                  if entry.get('ref') == ref
+                  and entry.get('key', '').startswith(prefix)
+                  and not any(c in entry['key'] for c in '\r\n')]
+    return max(candidates, key=lambda entry: entry['created_at'])['key'] if candidates else None
+
+
+def existing_cache_key(prefix):
+    repository = os.environ['GITHUB_REPOSITORY']
+    pages = json.loads(subprocess.check_output([
+        'gh', 'api', '--paginate', '--slurp',
+        'repos/' + repository + '/actions/caches?per_page=100',
+    ], text=True))
+    entries = [entry for page in pages for entry in page['actions_caches']]
+    return select_existing_cache(entries, prefix, os.environ['GITHUB_REF'])
+
+
 def digest(path):
     result = hashlib.sha256()
     with path.open('rb') as source:
@@ -118,8 +136,15 @@ def main():
     args = parser.parse_args()
     root = args.root.resolve(strict=True)
     if args.command == 'key':
+        fingerprint = cache_key(root)
+        prefix = 'windows-x64-objects-v2-' + os.environ['CACHE_KEY'] + '-' + fingerprint + '-'
+        save_key = prefix + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT']
+        restore_key = existing_cache_key(prefix) or save_key
+        print('Selected exact compatible cache key:', restore_key)
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
-            output.write('key=' + cache_key(root) + '\n')
+            output.write('key=' + fingerprint + '\n')
+            output.write('restore_key=' + restore_key + '\n')
+            output.write('save_key=' + save_key + '\n')
     elif args.command == 'snapshot':
         print('Recorded source fingerprints:', snapshot(root, args.manifest))
     else:

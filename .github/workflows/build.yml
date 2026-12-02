@@ -45,6 +45,9 @@ jobs:
         run: python3 scripts/plan_build.py
 
   windows:
+    permissions:
+      contents: read
+      actions: read
     needs: prepare
     if: needs.prepare.outputs.build == 'true'
     runs-on: windows-latest
@@ -227,6 +230,7 @@ jobs:
         id: release-key
         if: needs.prepare.outputs.production == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           TG_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TG_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: python filter\scripts\incremental_build.py key "%TBUILD%\tdesktop"
@@ -239,8 +243,7 @@ jobs:
           path: |
             ${{ env.TBUILD }}\tdesktop\out
             ${{ env.TBUILD }}\release-source-times.json
-          key: windows-x64-objects-v2-${{ env.CACHE_KEY }}-${{ steps.release-key.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: windows-x64-objects-v2-${{ env.CACHE_KEY }}-${{ steps.release-key.outputs.key }}-
+          key: ${{ steps.release-key.outputs.restore_key }}
 
       - name: Preserve timestamps only for identical sources
         id: warm-mode
@@ -275,7 +278,7 @@ jobs:
           path: |
             ${{ env.TBUILD }}\tdesktop\out
             ${{ env.TBUILD }}\release-source-times.json
-          key: ${{ steps.release-cache.outputs.cache-primary-key }}
+          key: ${{ steps.release-key.outputs.save_key }}
 
       - name: Package personal application
         if: needs.prepare.outputs.production == 'true'
