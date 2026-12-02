@@ -2,5 +2,5 @@
   "upstream": "telegramdesktop/tdesktop",
   "tested_base_tag": "v7.4.7",
   "tested_base_commit": "85d55638476185e9af32aac888371ef9da06cfb9",
-  "patch_sha256": "d11ddca8b9ff64bcb6186c26a43f919dee6fe2deaf28a50848704bf4367fdae7"
+  "patch_sha256": "6bf42f17afedf83d7d4c8b03a22c395708f8e8fb2070c8525bdfa83b43e42431"
 }

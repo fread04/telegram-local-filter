@@ -85,7 +85,7 @@ index 7e542ad..34733b5 100644
  	[[nodiscard]] rpl::producer<not_null<const HistoryItem*>> itemViewRefreshRequest() const;
  	void requestItemTextRefresh(not_null<HistoryItem*> item);
 diff --git a/Telegram/SourceFiles/history/history_inner_widget.cpp b/Telegram/SourceFiles/history/history_inner_widget.cpp
-index b72bdd1..abb748b 100644
+index b72bdd1..cf54e0d 100644
 --- a/Telegram/SourceFiles/history/history_inner_widget.cpp
 +++ b/Telegram/SourceFiles/history/history_inner_widget.cpp
 @@ -6,6 +6,7 @@ For license and copyright information please follow this link:
@@ -138,9 +138,9 @@ index b72bdd1..abb748b 100644
 +	auto disclosed = std::vector<base::weak_ptr<Element>>();
 +	for (const auto history : std::array<History*, 2>{ _history.get(), _migrated }) {
 +		if (!history) continue;
-+		if (const auto messages = history->owner().messagesList(history->peer->id)) {
-+			for (const auto &[id, item] : *messages) {
-+				if (const auto view = item->mainView(); view && view->localOriginalShown()) {
++		for (const auto &block : history->blocks) {
++			for (const auto &entry : block->messages) {
++				if (const auto view = entry.get(); view && view->localOriginalShown()) {
 +					const auto y = itemTop(view);
 +					if (y < 0 || y + view->height() <= top || y >= bottom) disclosed.push_back(base::make_weak(view));
 +				}
@@ -159,9 +159,9 @@ index b72bdd1..abb748b 100644
 +	auto disclosed = std::vector<base::weak_ptr<Element>>();
 +	for (const auto history : std::array<History*, 2>{ _history.get(), _migrated }) {
 +		if (!history) continue;
-+		if (const auto messages = history->owner().messagesList(history->peer->id)) {
-+			for (const auto &[id, item] : *messages) {
-+				if (const auto view = item->mainView(); view && view->localOriginalShown()) {
++		for (const auto &block : history->blocks) {
++			for (const auto &entry : block->messages) {
++				if (const auto view = entry.get(); view && view->localOriginalShown()) {
 +					disclosed.push_back(base::make_weak(view));
 +				}
 +			}
