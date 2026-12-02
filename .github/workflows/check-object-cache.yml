@@ -1,0 +1,48 @@
+name: Check Windows object cache lookup
+on:
+  workflow_dispatch:
+    inputs:
+      cache_key:
+        description: Existing object cache key to look up, without downloading it
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  lookup:
+    if: github.event.repository.private == false
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Report cache tools
+        shell: pwsh
+        run: |
+          Get-Command zstd,tar | Select-Object Name,Source
+          zstd --quiet --version
+      - name: Exact cache lookup
+        id: exact
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ github.workspace }}\TBuild\tdesktop\out
+            ${{ github.workspace }}\TBuild\release-source-times.json
+          key: ${{ inputs.cache_key }}
+          lookup-only: true
+      - name: Prefix cache lookup
+        id: prefix
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ github.workspace }}\TBuild\tdesktop\out
+            ${{ github.workspace }}\TBuild\release-source-times.json
+          key: diagnostic-missing-${{ github.run_id }}
+          restore-keys: ${{ inputs.cache_key }}
+          lookup-only: true
+      - name: Report lookup results
+        shell: pwsh
+        env:
+          EXACT: ${{ steps.exact.outputs.cache-hit }}
+          EXACT_KEY: ${{ steps.exact.outputs.cache-matched-key }}
+          PREFIX_KEY: ${{ steps.prefix.outputs.cache-matched-key }}
+        run: |
+          Write-Host "Exact hit: $env:EXACT; exact matched: $env:EXACT_KEY; prefix matched: $env:PREFIX_KEY"
